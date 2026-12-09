@@ -29,10 +29,10 @@
     <input id="titleEn" class="en" placeholder="English Title (AI가 채워 줍니다)" autocomplete="off">
     <details class="relay-mini" id="titleRelay">
       <summary>✦ AI 특허명 추천 받기</summary>
-      <p class="hint">발명 아이디어·불러온 문서·참고 주소를 모두 바탕으로 특허명 후보 5개를 받습니다. 보내기를 누르면 로그인된 AI 창이 프롬프트가 채워진 채로 열립니다 — 전송만 누르고, 답변을 복사해 아래에 붙여넣으세요.</p>
-      <div class="row"><button class="btn" data-send="title" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="title" data-eng="claude">Claude로 보내기</button><button class="btn ghost" data-copy="title">복사만</button></div>
-      <textarea id="titleAns" rows="3" placeholder="AI 답변 붙여넣기"></textarea>
-      <div class="row"><button class="btn ghost" data-paste="titleAns">📋 붙여넣기</button><button class="btn" id="titleParse">제목 고르기</button></div>
+      <p class="hint">발명 아이디어·불러온 문서·참고 주소를 모두 바탕으로 특허명 후보 5개를 받습니다. <span class="manual">보내기를 누르면 로그인된 AI 창이 프롬프트가 채워진 채로 열립니다 — 전송만 누르고, 답변을 복사해 아래에 붙여넣으세요.</span><span class="autoonly">버튼을 누르면 Mac 의 로그인된 AI 가 자동으로 후보를 만들어 아래에 보여 줍니다 (창·복사 없음).</span></p>
+      <div class="row"><button class="btn" data-send="title" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="title" data-eng="claude">Claude로 보내기</button><button class="btn ghost manual" data-copy="title">복사만</button></div>
+      <div class="manual"><textarea id="titleAns" rows="3" placeholder="AI 답변 붙여넣기"></textarea>
+      <div class="row"><button class="btn ghost" data-paste="titleAns">📋 붙여넣기</button><button class="btn" id="titleParse">제목 고르기</button></div></div>
       <div id="titleList" class="choice-list"></div>
     </details>
   </div>
@@ -60,9 +60,9 @@
     <details class="relay-mini" id="refRelay">
       <summary>✦ AI로 자료 내용 미리 정리하기 (선택)</summary>
       <p class="hint">AI가 주소를 열어 기술 내용을 정리해 줍니다. 정리된 답변을 붙여넣으면 아이디어 자료로 추가됩니다. 영상 자막을 못 읽으면 AI가 그렇다고 알려 줍니다.</p>
-      <div class="row"><button class="btn" data-send="refs" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="refs" data-eng="claude">Claude로 보내기</button><button class="btn ghost" data-copy="refs">복사만</button></div>
-      <textarea id="refAns" rows="3" placeholder="AI가 정리한 답변 붙여넣기"></textarea>
-      <div class="row"><button class="btn ghost" data-paste="refAns">📋 붙여넣기</button><button class="btn" id="refAdd">자료로 추가</button></div>
+      <div class="row"><button class="btn" data-send="refs" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="refs" data-eng="claude">Claude로 보내기</button><button class="btn ghost manual" data-copy="refs">복사만</button></div>
+      <div class="manual"><textarea id="refAns" rows="3" placeholder="AI가 정리한 답변 붙여넣기"></textarea>
+      <div class="row"><button class="btn ghost" data-paste="refAns">📋 붙여넣기</button><button class="btn" id="refAdd">자료로 추가</button></div></div>
     </details>
   </div>
 
@@ -79,9 +79,9 @@
     <details class="relay-mini" id="figRelay">
       <summary>✦ AI 도면 구성 추천 받기</summary>
       <p class="hint">아이디어·문서 속 그림·참고 주소를 보고 AI가 도 1, 도 2…에 무엇을 넣을지(자료 그림 사용 / 새로 그릴 블록도·순서도·구조도) 추천합니다. 링크된 사이트에서 참고할 그림도 찾아 줍니다.</p>
-      <div class="row"><button class="btn" data-send="figs" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="figs" data-eng="claude">Claude로 보내기</button><button class="btn ghost" data-copy="figs">복사만</button></div>
-      <textarea id="figAns" rows="3" placeholder="AI 답변 붙여넣기"></textarea>
-      <div class="row"><button class="btn ghost" data-paste="figAns">📋 붙여넣기</button><button class="btn" id="figApply">추천 적용</button></div>
+      <div class="row"><button class="btn" data-send="figs" data-eng="openai">ChatGPT로 보내기</button><button class="btn" data-send="figs" data-eng="claude">Claude로 보내기</button><button class="btn ghost manual" data-copy="figs">복사만</button></div>
+      <div class="manual"><textarea id="figAns" rows="3" placeholder="AI 답변 붙여넣기"></textarea>
+      <div class="row"><button class="btn ghost" data-paste="figAns">📋 붙여넣기</button><button class="btn" id="figApply">추천 적용</button></div></div>
       <div id="figResult"></div>
     </details>
   </div>
@@ -105,7 +105,8 @@
     </label>
     <p class="hint">API 키는 필요 없습니다. 휴대폰의 ChatGPT·Claude 앱(또는 웹)에 각자 로그인한 계정을 그대로 씁니다.</p>
   </div>
-  <button class="btn primary big" id="goAI">AI 작성 단계로 →</button>
+  <div id="autoNote" class="auto-note"></div>
+  <button class="btn primary big" id="goAI">✦ 명세서 생성</button>
 </section>
 
 <!-- 2. AI 작성 -->
@@ -113,6 +114,7 @@
   <div class="card how">
     <b>진행 방법</b>
     <div id="accLine" class="acc-line"></div>
+    <button class="btn primary autoonly wide" id="runAll2">✦ 처음부터 끝까지 자동 생성</button>
     <ol><li><b>보내기</b>를 누르면 로그인된 AI 창이 열립니다. 프롬프트가 채워져 있으면 전송만, 아니면 입력칸에 붙여넣어 보냅니다(이미 복사되어 있음).</li>
     <li>답변이 끝나면 답변의 <b>복사</b> 버튼을 누르고 이 앱으로 돌아와 <b>📋 붙여넣기</b> → <b>답변 확인</b>.</li>
     <li>답변이 길어 끊기면 <b>「이어서」 프롬프트</b>로 나머지를 받아 <b>이어 붙이기</b> 합니다.</li></ol>
@@ -158,6 +160,17 @@
   <button data-tab="saved"><i>⌂</i>보관함</button>
 </nav>
 
+<div id="pg" class="pg" hidden>
+  <div class="pg-sheet">
+    <h3 id="pgTitle">명세서 생성</h3>
+    <div class="pg-bar"><div id="pgBar"></div><span id="pgPct">0%</span></div>
+    <p class="pg-now" id="pgNow"></p><p class="pg-time" id="pgTime"></p>
+    <ol id="pgSteps" class="pg-steps"></ol>
+    <details class="pg-more"><summary>자세히 보기 (진행 기록)</summary><ul id="pgLog" class="pg-log"></ul></details>
+    <div class="row end" id="pgBtns"></div>
+  </div>
+</div>
+<button id="pgMini" class="pg-mini" hidden></button>
 <div id="modal" class="modal" hidden>
   <div class="sheet">
     <h3 id="mTitle"></h3>
@@ -173,5 +186,6 @@
 <script src="figs.js"></script>
 <script src="docx.js"></script>
 <script src="app.js"></script>
+<script src="auto.js"></script>
 </body>
 </html>

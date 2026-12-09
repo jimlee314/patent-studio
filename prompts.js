@@ -6,7 +6,9 @@ const ENGINES = {
 
 function ideasFull(p) {
   const parts = [(p.ideas || "").trim()];
-  (p.docs || []).filter(d => d.use !== false && d.text).forEach(d => parts.push(`[첨부 문서: ${d.name}]\n${d.text}`));
+  // 문서가 아주 길면 채팅 입력 한도를 넘으므로 문서마다·전체 길이를 제한 (앞부분 우선)
+  const docs = (p.docs || []).filter(d => d.use !== false && d.text), TOTAL = 32000, each = Math.max(4000, Math.floor(TOTAL / Math.max(1, docs.length)));
+  docs.forEach(d => parts.push(`[첨부 문서: ${d.name}]\n${d.text.length > each ? d.text.slice(0, each) + `\n…(이하 ${(d.text.length - each).toLocaleString()}자 생략)` : d.text}`));
   return parts.filter(Boolean).join("\n\n");
 }
 // 특허명·도면 추천용 요약: 메모 + 문서마다 앞부분을 고르게 (전체 길이 제한)
