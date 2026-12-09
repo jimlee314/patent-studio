@@ -4,13 +4,26 @@ const ENGINES = {
   claude: { name: "Claude", url: "https://claude.ai/new" },
 };
 
+function ideasFull(p) {
+  const parts = [(p.ideas || "").trim()];
+  (p.docs || []).filter(d => d.use !== false && d.text).forEach(d => parts.push(`[첨부 문서: ${d.name}]\n${d.text}`));
+  return parts.filter(Boolean).join("\n\n");
+}
+function urlBlock(p) {
+  const list = (p.urls || []).filter(r => r.url);
+  if (!list.length) return [];
+  return ["", "[참고 자료 주소 — 웹 검색·브라우징으로 각 주소를 직접 열어 기술 내용(구성, 동작, 수치, 문제점)을 확인하고 발명 설명에 반영한다. 유튜브는 영상 제목·설명·자막(스크립트)을 확인한다. 열 수 없거나 내용을 확인하지 못한 자료는 그 사실을 바탕으로 지어내지 말고 사용자 메모만 근거로 쓴다. 발명과 관련된 선행 자료이면 prior_art 에 kind \"npl\" 로 넣어 배경기술에서 인용한다.]",
+    ...list.map((r, i) => `${i + 1}. ${/youtu\.?be/i.test(r.url) ? "[유튜브] " : "[웹] "}${r.url}${r.title ? ` (${r.title})` : ""}${r.note ? `\n   - 사용자 메모: ${r.note}` : ""}`)];
+}
+
 function infoBlock(p) {
   const s = p.settings, nfig = +s.figures || 0;
   const L = ["[발명 정보]", p.title
     ? `발명의 명칭(확정): ${p.title} — title_ko 에는 이 명칭을 그대로 쓰고, title_en 에는 이 명칭의 특허 영문 명칭(Title Case 번역)을 쓴다.`
     : "발명의 명칭: 미정 — 아이디어를 분석해 명칭을 짓고 title_en 에 영문 명칭을 쓴다."];
   if (p.title && p.titleEn && p.titleEnFor === p.title) L.push(`영문 명칭(확정): ${p.titleEn}`);
-  L.push("아이디어 메모 및 첨부 자료 (빠짐없이 반영):", p.ideas || "(대화창에 첨부한 자료 참고)");
+  L.push("아이디어 메모 및 첨부 자료 (빠짐없이 반영):", ideasFull(p) || "(대화창에 첨부한 자료 참고)");
+  L.push(...urlBlock(p));
   L.push("", "[작성 조건]",
     `- 청구항 수: 정확히 ${s.claims}개`,
     `- 도면 수: 정확히 ${nfig}개` + (nfig ? "" : " (도면 없음: drawings·reference_signs·figure_specs 는 빈 배열, representative_figure 는 0)"),
@@ -49,7 +62,19 @@ const Prompts = {
 
 [가칭 제목] ${p.title || ""}
 [발명 아이디어]
-${(p.ideas || "").slice(0, 6000)}`;
+${ideasFull(p).slice(0, 6000)}${urlBlock(p).join("\n")}`;
+  },
+  refs(p) {
+    return `아래 참고 자료 주소를 웹 검색·브라우징으로 하나씩 직접 열어 보고, 특허 명세서 작성에 쓸 수 있도록 기술 내용을 정리해 주세요.
+- 자료마다: 제목, 출처(사이트·채널명), 핵심 기술 내용(구성요소, 동작 원리, 수치·조건, 장점, 한계·문제점)을 bullet 로 정리
+- 유튜브는 영상 제목·설명·자막(스크립트)을 확인해 정리하고, 자막을 볼 수 없으면 "자막 확인 불가"라고 쓰고 설명란 정보만 정리
+- 열 수 없는 주소는 "확인 불가"라고만 쓰고 내용을 추측하거나 지어내지 않음
+- 마지막에 「발명 아이디어와의 관계」를 3~5줄로 정리
+- 정리 결과는 일반 텍스트(마크다운 가능)로, 코드 블록 없이 출력
+${p.title ? `\n[발명 제목] ${p.title}` : ""}
+[발명 아이디어 요지]
+${(p.ideas || "").slice(0, 2000) || "(아직 없음)"}
+${urlBlock(p).slice(2).join("\n")}`;
   },
 };
 

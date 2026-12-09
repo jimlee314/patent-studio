@@ -12,7 +12,7 @@ const DB = (() => {
   return { put: p => tx("readwrite", s => s.put(p)), del: id => tx("readwrite", s => s.delete(id)), all: () => tx("readonly", s => s.getAll()), get: id => tx("readonly", s => s.get(id)) };
 })();
 
-const blank = () => ({ id: uid(), title: "", titleEn: "", titleEnFor: "", ideas: "", photos: [], titleAns: "",
+const blank = () => ({ id: uid(), title: "", titleEn: "", titleEnFor: "", ideas: "", docs: [], urls: [], refAns: "", photos: [], titleAns: "",
   settings: { claims: 10, figures: 4, priorArt: true, abstract: true, paraNum: true, order: "openai,claude" },
   stages: [], draft: null, log: [], updated: Date.now() });
 let P = blank();
@@ -54,18 +54,126 @@ $$(".tabbar button").forEach(b => (b.onclick = () => showTab(b.dataset.tab)));
 // ---------------------------------------------------------------- 입력 탭
 const S = () => P.settings;
 function loadInputs() {
+  P.docs = P.docs || []; P.urls = P.urls || []; P.refAns = P.refAns || "";
+  $("#refAns").value = P.refAns; renderDocs(); renderUrls();
   $("#title").value = P.title; $("#titleEn").value = P.titleEn; $("#ideas").value = P.ideas; $("#titleAns").value = P.titleAns || "";
   $("#claims").value = S().claims; $("#figures").value = S().figures; $("#priorArt").checked = S().priorArt; $("#abstract").checked = S().abstract; $("#paraNum").checked = S().paraNum; $("#order").value = S().order;
-  $("#ideaCount").textContent = P.ideas.length.toLocaleString() + "자"; renderPhotos(); $("#titleList").innerHTML = "";
+  updateCount(); renderPhotos(); $("#titleList").innerHTML = "";
 }
 $("#title").oninput = e => { P.title = e.target.value; if (P.titleEnFor && P.titleEnFor !== P.title) { P.titleEn = ""; P.titleEnFor = ""; $("#titleEn").value = ""; } save(); };
 $("#titleEn").oninput = e => { P.titleEn = e.target.value; P.titleEnFor = P.title; save(); };
-$("#ideas").oninput = e => { P.ideas = e.target.value; $("#ideaCount").textContent = P.ideas.length.toLocaleString() + "자"; save(); };
+$("#ideas").oninput = e => { P.ideas = e.target.value; updateCount(); save(); };
 $("#titleAns").oninput = e => { P.titleAns = e.target.value; save(); };
 ["claims", "figures"].forEach(k => ($("#" + k).oninput = e => { S()[k] = Math.max(0, Math.min(k === "claims" ? 30 : 20, parseInt(e.target.value || "0", 10))); renderPhotos(); save(); }));
 ["priorArt", "abstract", "paraNum"].forEach(k => ($("#" + k).onchange = e => { S()[k] = e.target.checked; save(); }));
 $("#order").onchange = e => { S().order = e.target.value; save(); };
-$("#txtFile").onchange = async e => { const f = e.target.files[0]; if (!f) return; const t = await f.text(); P.ideas = (P.ideas ? P.ideas + "\n\n" : "") + `[첨부 문서: ${f.name}]\n` + t; loadInputs(); save(); e.target.value = ""; toast(`${f.name} 내용을 넣었습니다`); };
+
+// ---------------------------------------------------------------- 아이디어 문서 (끌어 넣기 · 불러오기)
+const fmtN = n => n.toLocaleString("ko-KR");
+function updateCount() {
+  const dc = (P.docs || []).filter(d => d.use !== false && d.text).reduce((a, d) => a + d.text.length, 0);
+  $("#ideaCount").textContent = fmtN(P.ideas.length) + "자" + (dc ? ` + 문서 ${fmtN(dc)}자` : "");
+}
+function renderDocs() {
+  $("#docList").innerHTML = P.docs.map((d, i) => {
+    const ext = (d.name.split(".").pop() || "").toLowerCase();
+    return `<div class="docitem ${d.error ? "err" : ""}" data-i="${i}"><div class="doc-h"><span class="ext ${esc(ext)}">${esc(ext.toUpperCase())}</span><span class="nm">${esc(d.name)}</span>
+      <button class="x" data-a="rm" title="삭제">×</button></div>
+      <div class="mt">${esc(d.error || `${d.pages ? d.pages + "쪽 · " : ""}${fmtN(d.text.length)}자${d.tables ? ` · 표 ${d.tables}개` : ""}${d.nimg ? ` · 그림 ${d.nimg}개 → 도면용 사진에 추가` : ""}`)}</div>
+      ${d.error ? "" : `<div class="row sm"><label class="chk"><input type="checkbox" data-a="use" ${d.use !== false ? "checked" : ""}> 아이디어에 사용</label><button class="btn ghost" data-a="pv">미리보기</button><button class="btn ghost" data-a="ins">입력칸으로</button></div>`}</div>`;
+  }).join("");
+  $$("#docList .docitem").forEach(el => {
+    const i = +el.dataset.i, d = P.docs[i];
+    el.querySelectorAll("[data-a]").forEach(b => {
+      const a = b.dataset.a;
+      if (a === "rm") b.onclick = () => { P.docs.splice(i, 1); renderDocs(); save(); };
+      if (a === "use") b.onchange = () => { d.use = b.checked; updateCount(); save(); };
+      if (a === "pv") b.onclick = () => { const pre = el.querySelector("pre"); if (pre) return pre.remove(); const p = document.createElement("pre"); p.textContent = d.text.slice(0, 6000) + (d.text.length > 6000 ? "\n…" : ""); el.appendChild(p); };
+      if (a === "ins") b.onclick = () => { P.ideas = (P.ideas.trim() + `\n\n[${d.name}]\n` + d.text).trim(); $("#ideas").value = P.ideas; P.docs.splice(i, 1); renderDocs(); save(); toast("입력칸으로 옮겼습니다"); };
+    });
+  });
+  updateCount();
+}
+async function importDocs(files) {
+  const list = [...files]; if (!list.length) return;
+  const imgs = list.filter(f => f.type.startsWith("image/")), docs = list.filter(f => !f.type.startsWith("image/"));
+  if (imgs.length) await addPhotos(imgs);
+  for (const f of docs) {
+    toast(`${f.name} 읽는 중…`, 6000);
+    try {
+      const r = await DocRead.read(f);
+      const text = (r.text || "").trim();
+      const doc = { id: uid(), name: f.name, text, pages: r.pages || 0, tables: r.tables || 0, nimg: 0, use: true };
+      if (/\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 30) { doc.error = "글자를 읽지 못했습니다 (스캔·이미지 PDF). ChatGPT/Claude 대화창에 이 PDF를 직접 첨부하세요."; doc.use = false; }
+      if (r.images && r.images.length) { doc.nimg = r.images.length; await addPhotos(r.images.map((b, k) => Object.assign(b, { name: `${f.name} 그림 ${k + 1}` })), false); }
+      P.docs.push(doc); toast(doc.error ? `${f.name}: 글자를 읽지 못했습니다` : `${f.name} 불러옴 (${fmtN(text.length)}자)`, 3000);
+    } catch (err) { P.docs.push({ id: uid(), name: f.name, text: "", error: String(err.message || err), use: false }); toast(`${f.name}: ${err.message || err}`, 4000); }
+  }
+  renderDocs(); save();
+}
+$("#docFile").onchange = e => { importDocs(e.target.files); e.target.value = ""; };
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
+const dropText = e => (e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain") || "").trim();
+function dropZone(el, onFiles) {
+  let depth = 0;
+  el.addEventListener("dragenter", e => { e.preventDefault(); depth++; el.classList.add("over"); });
+  el.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  el.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; el.classList.remove("over"); } });
+  el.addEventListener("drop", e => { e.preventDefault(); depth = 0; el.classList.remove("over"); onFiles(e); });
+}
+dropZone($("#ideaDrop"), e => {
+  if (hasFiles(e) && e.dataTransfer.files.length) return importDocs(e.dataTransfer.files);
+  const t = dropText(e); if (!t) return;
+  if (/^https?:\/\/\S+$/.test(t)) return addUrls([t]);
+  const ta = $("#ideas"), at = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, at) + t + ta.value.slice(at); ta.dispatchEvent(new Event("input"));
+});
+// 지정된 곳 밖에 파일을 떨어뜨려도 앱 화면이 그 파일로 바뀌지 않도록
+["dragover", "drop"].forEach(ev => window.addEventListener(ev, e => { if (hasFiles(e)) e.preventDefault(); }));
+
+// ---------------------------------------------------------------- 참고 자료 주소 (웹사이트 · 유튜브)
+const isYT = u => /(^|\.)youtube\.com|youtu\.be/i.test(u);
+function normUrl(u) { u = (u || "").trim(); if (!u) return ""; if (!/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = "https://" + u; return u; }
+function renderUrls() {
+  if (!P.urls.length) P.urls.push({ url: "", note: "", title: "" });
+  $("#urlList").innerHTML = P.urls.map((r, i) => `<div class="urlrow ${isYT(r.url) ? "yt" : ""}" data-i="${i}">
+    <div class="u"><span class="kind">${isYT(r.url) ? "▶ 유튜브" : "🔗 웹"}</span><input type="url" inputmode="url" value="${esc(r.url)}" placeholder="https://www.youtube.com/watch?v=…  또는  https://…"><button class="x" title="삭제">×</button></div>
+    ${r.title ? `<div class="ttl">${esc(r.title)}</div>` : ""}
+    <input class="note" value="${esc(r.note)}" placeholder="이 자료에서 참고할 내용 메모 (선택) — 예: 3분 20초 센서 배치 설명">
+  </div>`).join("");
+  $$("#urlList .urlrow").forEach(row => {
+    const i = +row.dataset.i, r = P.urls[i], inp = row.querySelector(".u input");
+    inp.oninput = () => { r.url = inp.value.trim(); r.title = ""; const y = isYT(r.url); row.classList.toggle("yt", y); row.querySelector(".kind").textContent = y ? "▶ 유튜브" : "🔗 웹"; save(); };
+    inp.onchange = () => { r.url = normUrl(inp.value); inp.value = r.url; fetchTitle(r); save(); };
+    row.querySelector(".note").oninput = e => { r.note = e.target.value; save(); };
+    row.querySelector(".x").onclick = () => { P.urls.splice(i, 1); renderUrls(); save(); };
+  });
+}
+async function fetchTitle(r) { // 유튜브 영상 제목만 가볍게 확인 (실패해도 무관)
+  if (!isYT(r.url) || r.title) return;
+  try { const d = await (await fetch("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(r.url))).json(); if (d && d.title) { r.title = `${d.title} — ${d.author_name || ""}`; renderUrls(); save(); } } catch (e) { /* 차단되면 생략 */ }
+}
+function addUrls(list) {
+  const urls = list.flatMap(t => String(t).match(/(https?:\/\/|\bwww\.)[^\s<>"']+/g) || []).map(normUrl).filter(u => u && !P.urls.some(r => r.url === u));
+  if (!urls.length) return toast("주소(https://…)를 찾지 못했습니다");
+  P.urls = P.urls.filter(r => r.url || r.note);
+  urls.forEach(u => { const r = { url: u, note: "", title: "" }; P.urls.push(r); fetchTitle(r); });
+  renderUrls(); save(); toast(`참고 자료 주소 ${urls.length}개를 추가했습니다`);
+}
+$("#addUrl").onclick = () => { P.urls.push({ url: "", note: "", title: "" }); renderUrls(); save(); const l = $$("#urlList .u input"); l[l.length - 1].focus(); };
+$("#pasteUrl").onclick = async () => { try { const t = await navigator.clipboard.readText(); if (t) return addUrls([t]); } catch (e) { /* 권한 없음 */ } const l = $$("#urlList .u input"); const empty = l.find(x => !x.value) || l[l.length - 1]; empty.focus(); toast("주소칸을 길게 눌러 「붙여넣기」를 고르세요", 3000); };
+dropZone($("#urlList").closest(".card"), e => { const t = dropText(e); if (t) addUrls([t]); });
+$("#refCopy").onclick = async () => {
+  if (!P.urls.some(r => r.url)) return toast("먼저 참고 자료 주소를 넣으세요");
+  if (await copyText(Prompts.refs(P))) toast("자료 정리 프롬프트를 복사했습니다 — AI 대화창에 붙여넣으세요", 3000);
+};
+$("#refAns").oninput = e => { P.refAns = e.target.value; save(); };
+$("#refAdd").onclick = () => {
+  const t = stripFences($("#refAns").value).trim(); if (!t) return toast("AI 답변을 먼저 붙여넣으세요");
+  P.docs.push({ id: uid(), name: "참고 자료 정리 (AI).txt", text: t, use: true, pages: 0, tables: 0, nimg: 0 });
+  P.refAns = ""; $("#refAns").value = ""; renderDocs(); save(); toast("참고 자료 정리를 아이디어 자료로 추가했습니다");
+};
+// 다른 앱에서 「공유」로 넘어온 주소·글 (안드로이드 설치 앱)
+(() => { const q = new URLSearchParams(location.search); const t = [q.get("url"), q.get("text"), q.get("title")].filter(Boolean).join(" "); if (t) setTimeout(() => { if (/https?:\/\//.test(t)) addUrls([t]); else { P.ideas = (P.ideas + "\n\n" + t).trim(); loadInputs(); save(); } history.replaceState(null, "", location.pathname); }, 600); })();
 $$("[data-paste]").forEach(b => (b.onclick = () => pasteInto($("#" + b.dataset.paste))));
 $$("[data-open]").forEach(b => (b.onclick = () => openEngine(b.dataset.open)));
 $$("[data-copy]").forEach(b => (b.onclick = async () => { if (await copyText(Prompts.titles(P))) toast("제목 추천 프롬프트를 복사했습니다"); }));
@@ -84,10 +192,13 @@ $("#titleParse").onclick = () => {
 function resizeImage(file, max = 1400) {
   return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => { const im = new Image(); im.onload = () => { const sc = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement("canvas"); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc); const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", 0.85)); }; im.onerror = rej; im.src = fr.result; }; fr.onerror = rej; fr.readAsDataURL(file); });
 }
-$("#photoFile").onchange = async e => {
-  for (const f of e.target.files) { try { const data = await resizeImage(f); const sketch = await Figs.photoSketch(data); P.photos.push({ id: uid(), data, sketch, caption: f.name.replace(/\.[^.]+$/, "") }); } catch (err) { toast("이미지를 읽지 못했습니다: " + f.name); } }
-  e.target.value = ""; renderPhotos(); save();
-};
+async function addPhotos(files, notify = true) {
+  let n = 0;
+  for (const f of files) { try { const data = await resizeImage(f); const sketch = await Figs.photoSketch(data); P.photos.push({ id: uid(), data, sketch, caption: (f.name || "그림").replace(/\.(png|jpe?g|gif|webp|heic|heif|bmp)$/i, "") }); n++; } catch (err) { toast("이미지를 읽지 못했습니다: " + (f.name || "")); } }
+  renderPhotos(); save(); if (notify && n) toast(`사진 ${n}장을 추가했습니다`);
+}
+$("#photoFile").onchange = async e => { await addPhotos([...e.target.files]); e.target.value = ""; };
+dropZone($("#photos").closest(".card"), e => { const im = [...(e.dataTransfer.files || [])].filter(f => f.type.startsWith("image/")); if (im.length) addPhotos(im); else if (e.dataTransfer.files.length) importDocs(e.dataTransfer.files); });
 function renderPhotos() {
   const n = +S().figures || 0;
   $("#photos").innerHTML = P.photos.map((ph, i) => `<div class="photo"><span class="tag ${i < n ? "" : "off"}">${i < n ? "도 " + (i + 1) : "제외"}</span><button class="x" data-i="${i}">×</button><img src="${ph.sketch || ph.data}" alt=""><input data-i="${i}" value="${esc(ph.caption)}" placeholder="그림 설명"></div>`).join("");
@@ -110,7 +221,7 @@ function stagePrompt(i) {
   return Prompts.refine(P, prev.result, P.stages.slice(0, i).map(s => ENGINES[s.engine].name).join(" → "));
 }
 $("#goAI").onclick = () => {
-  if (!P.ideas.trim() && !P.title.trim()) return toast("제목이나 아이디어를 먼저 입력하세요");
+  if (!P.ideas.trim() && !P.title.trim() && !P.docs.some(d => d.use !== false && d.text)) return toast("제목이나 아이디어를 먼저 입력하세요");
   showTab("ai");
 };
 function badge(st) { return { wait: ["대기", ""], run: ["진행 중", "run"], done: ["완료 · 적용됨", "done"], fail: ["확인 필요", "fail"], skip: ["건너뜀", ""] }[st.status]; }
@@ -283,7 +394,7 @@ async function renderSaved() {
 $("#exportJson").onclick = async () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(await DB.all())], { type: "application/json" })); a.download = `특허명세서_백업_${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
 $("#importJson").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const arr = JSON.parse(await f.text()); for (const p of [].concat(arr)) if (p && p.id) await DB.put(p); toast("백업을 불러왔습니다"); renderSaved(); } catch (err) { toast("백업 파일을 읽지 못했습니다"); } e.target.value = ""; };
 $("#newBtn").onclick = async () => {
-  if ((P.ideas || P.title) && !(await modal("새 명세서", "<p>지금 작업은 보관함에 저장되어 있습니다. 새 명세서를 시작할까요?</p>", [["취소", false, "ghost"], ["새로 시작", true]]))) return;
+  if ((P.ideas || P.title || (P.docs || []).length) && !(await modal("새 명세서", "<p>지금 작업은 보관함에 저장되어 있습니다. 새 명세서를 시작할까요?</p>", [["취소", false, "ghost"], ["새로 시작", true]]))) return;
   P = blank(); loadInputs(); save(); showTab("input");
 };
 
