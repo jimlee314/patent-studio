@@ -12,7 +12,7 @@ const DB = (() => {
   return { put: p => tx("readwrite", s => s.put(p)), del: id => tx("readwrite", s => s.delete(id)), all: () => tx("readonly", s => s.getAll()), get: id => tx("readonly", s => s.get(id)) };
 })();
 
-const blank = () => ({ id: uid(), title: "", titleEn: "", titleEnFor: "", ideas: "", docs: [], urls: [], refAns: "", photos: [], titleAns: "",
+const blank = () => ({ id: uid(), title: "", titleEn: "", titleEnFor: "", ideas: "", docs: [], urls: [], refAns: "", cands: [], figAns: "", photos: [], titleAns: "",
   settings: { claims: 10, figures: 4, priorArt: true, abstract: true, paraNum: true, order: "openai,claude" },
   stages: [], draft: null, log: [], updated: Date.now() });
 let P = blank();
@@ -38,7 +38,62 @@ async function pasteInto(el) {
   try { const t = await navigator.clipboard.readText(); if (t) { el.value = t; el.dispatchEvent(new Event("input")); toast("붙여넣었습니다"); return; } } catch (e) { /* 권한 없음 */ }
   el.focus(); toast("입력칸을 길게 눌러 「붙여넣기」를 고르세요", 3000);
 }
-const openEngine = id => window.open(ENGINES[id].url, "_blank", "noopener");
+// ---------------------------------------------------------------- AI 계정 (한 번 로그인 → 같은 브라우저 로그인을 계속 사용)
+const Acc = {
+  get() { try { return JSON.parse(localStorage.getItem("ps_accounts")) || {}; } catch (e) { return {}; } },
+  set(id, v) { const a = Acc.get(); if (v) a[id] = v; else delete a[id]; localStorage.setItem("ps_accounts", JSON.stringify(a)); renderAcc(); },
+  pref() { return localStorage.getItem("ps_pref") || "openai"; },
+  prefill() { return localStorage.getItem("ps_prefill") !== "0"; },
+};
+const LOGIN_URL = { openai: "https://chatgpt.com/auth/login", claude: "https://claude.ai/login" };
+const MAX_URL = 40000; // 이보다 긴 주소는 ChatGPT·Claude 서버가 거절함 (실측)
+function engineUrl(id, prompt) {
+  const base = ENGINES[id].url; if (!prompt || !Acc.prefill()) return base;
+  const u = base + (base.includes("?") ? "&" : "?") + "q=" + encodeURIComponent(prompt);
+  return u.length <= MAX_URL ? u : base;
+}
+// ChatGPT·Claude 는 다른 사이트가 연 창을 다시 조종하지 못하게 막으므로(COOP) 대개 새 탭이 열립니다. 로그인은 브라우저가 유지합니다.
+const tabs = {};
+function openTab(url, id) {
+  const old = tabs[id];
+  if (old && !old.closed) { try { old.location.href = url; old.focus(); return old; } catch (e) { /* 연결이 끊긴 창 → 새로 열기 */ } }
+  const w = window.open(url, "ps_" + id);
+  if (!w) toast("팝업이 차단되었습니다 — 브라우저 설정에서 이 사이트의 팝업을 허용하세요", 4500); else { tabs[id] = w; try { w.focus(); } catch (e) { /* 다른 사이트 창 */ } }
+  return w;
+}
+const openEngine = id => openTab(engineUrl(id), id);
+async function sendTo(id, prompt, what = "프롬프트") {
+  const E = ENGINES[id], url = engineUrl(id, prompt), pre = url !== ENGINES[id].url;
+  const cp = copyText(prompt); // 창이 바뀌기 전에 복사부터 시작
+  openTab(url, id);
+  const ok = await cp;
+  if (!Acc.get()[id]) Acc.set(id, { at: Date.now() });
+  toast(pre ? `${E.name} 입력칸에 ${what}를 채워 열었습니다 — 전송만 누르세요` : ok ? `${what} 복사됨 → ${E.name} 입력칸에 붙여넣고 보내세요` : `${E.name}을 열었습니다 — 이 앱의 「복사만」을 누른 뒤 붙여넣으세요`, 4500);
+  return { pre, ok };
+}
+function renderAcc() {
+  const a = Acc.get(), el = $("#accLine"); if (!el) return;
+  el.innerHTML = Object.keys(ENGINES).map(id => `<span class="chip ${a[id] ? "on" : ""}">${a[id] ? "✓" : "○"} ${ENGINES[id].name}</span>`).join("") + `<button class="btn ghost sm" id="accSet">⚙ AI 계정 설정</button>`;
+  $("#accSet").onclick = openSettings;
+}
+async function openSettings() {
+  const a = Acc.get(), d = t => new Date(t).toLocaleDateString("ko-KR");
+  const body = `<p class="hint">ChatGPT·Claude는 <b>이 브라우저에서 한 번만 로그인</b>하면 로그인이 유지됩니다(보통 수 주~수개월). 이 앱은 비밀번호를 받거나 저장하지 않고, 보낼 때마다 같은 브라우저의 로그인 상태 그대로 새 탭을 엽니다(다 쓴 탭은 닫아도 됩니다).</p>
+    ${Object.keys(ENGINES).map(id => `<div class="acc-row"><b>${ENGINES[id].name}</b><span class="st">${a[id] ? `✓ 연결됨 (${d(a[id].at)})` : "○ 아직 연결 안 됨"}</span>
+      <div class="row sm"><button class="btn ghost" data-login="${id}">① 로그인 창 열기</button><button class="btn" data-done="${id}">② 로그인 완료</button>${a[id] ? `<button class="btn ghost" data-off="${id}">연결 해제</button>` : ""}</div></div>`).join("")}
+    <label class="opt">주로 쓸 AI (특허명·도면 추천)<select id="prefSel"><option value="openai">ChatGPT</option><option value="claude">Claude</option></select></label>
+    <label class="chk"><input type="checkbox" id="prefillChk" ${Acc.prefill() ? "checked" : ""}> 보낼 때 AI 입력칸에 프롬프트를 자동으로 채우기 (약 4천 자 이하)</label>
+    <p class="hint">로그인을 다시 묻는다면 그 창에서 한 번 로그인하면 이후 유지됩니다. 비공개(시크릿) 창이나 방문 기록·쿠키 삭제 후에는 다시 로그인해야 합니다. 휴대폰에 ChatGPT·Claude 앱이 있으면 그 앱으로 열릴 수 있습니다.</p>`;
+  const pr = modal("⚙ AI 계정 설정", body, [["닫기", true]]);
+  $("#prefSel").value = Acc.pref();
+  $("#prefSel").onchange = e => localStorage.setItem("ps_pref", e.target.value);
+  $("#prefillChk").onchange = e => localStorage.setItem("ps_prefill", e.target.checked ? "1" : "0");
+  $$("#mBody [data-login]").forEach(b => (b.onclick = () => { openTab(LOGIN_URL[b.dataset.login], b.dataset.login); toast("열린 창에서 로그인한 뒤 이 앱으로 돌아와 「② 로그인 완료」를 누르세요", 4500); }));
+  $$("#mBody [data-done]").forEach(b => (b.onclick = () => { Acc.set(b.dataset.done, { at: Date.now() }); $("#modal").hidden = true; toast(`${ENGINES[b.dataset.done].name} 연결됨 — 다음부터 바로 열립니다`); openSettings(); }));
+  $$("#mBody [data-off]").forEach(b => (b.onclick = () => { Acc.set(b.dataset.off, null); $("#modal").hidden = true; openSettings(); }));
+  await pr;
+}
+$("#setBtn").onclick = openSettings;
 function log(msg) { P.log.push({ t: now(), msg }); renderLog(); save(); }
 function renderLog() { $("#log").innerHTML = P.log.slice().reverse().map(l => `<li><time>${l.t}</time>${esc(l.msg)}</li>`).join("") || "<li>아직 기록이 없습니다.</li>"; }
 
@@ -54,7 +109,8 @@ $$(".tabbar button").forEach(b => (b.onclick = () => showTab(b.dataset.tab)));
 // ---------------------------------------------------------------- 입력 탭
 const S = () => P.settings;
 function loadInputs() {
-  P.docs = P.docs || []; P.urls = P.urls || []; P.refAns = P.refAns || "";
+  P.docs = P.docs || []; P.urls = P.urls || []; P.refAns = P.refAns || ""; P.cands = P.cands || []; P.figAns = P.figAns || "";
+  $("#figAns").value = P.figAns; $("#figResult").innerHTML = ""; renderCands();
   $("#refAns").value = P.refAns; renderDocs(); renderUrls();
   $("#title").value = P.title; $("#titleEn").value = P.titleEn; $("#ideas").value = P.ideas; $("#titleAns").value = P.titleAns || "";
   $("#claims").value = S().claims; $("#figures").value = S().figures; $("#priorArt").checked = S().priorArt; $("#abstract").checked = S().abstract; $("#paraNum").checked = S().paraNum; $("#order").value = S().order;
@@ -79,7 +135,7 @@ function renderDocs() {
     const ext = (d.name.split(".").pop() || "").toLowerCase();
     return `<div class="docitem ${d.error ? "err" : ""}" data-i="${i}"><div class="doc-h"><span class="ext ${esc(ext)}">${esc(ext.toUpperCase())}</span><span class="nm">${esc(d.name)}</span>
       <button class="x" data-a="rm" title="삭제">×</button></div>
-      <div class="mt">${esc(d.error || `${d.pages ? d.pages + "쪽 · " : ""}${fmtN(d.text.length)}자${d.tables ? ` · 표 ${d.tables}개` : ""}${d.nimg ? ` · 그림 ${d.nimg}개 → 도면용 사진에 추가` : ""}`)}</div>
+      <div class="mt">${esc(d.error || `${d.pages ? d.pages + "쪽 · " : ""}${fmtN(d.text.length)}자${d.tables ? ` · 표 ${d.tables}개` : ""}${d.nimg ? ` · 그림 ${d.nimg}개 → 도면 후보` : ""}`)}</div>
       ${d.error ? "" : `<div class="row sm"><label class="chk"><input type="checkbox" data-a="use" ${d.use !== false ? "checked" : ""}> 아이디어에 사용</label><button class="btn ghost" data-a="pv">미리보기</button><button class="btn ghost" data-a="ins">입력칸으로</button></div>`}</div>`;
   }).join("");
   $$("#docList .docitem").forEach(el => {
@@ -105,7 +161,7 @@ async function importDocs(files) {
       const text = (r.text || "").trim();
       const doc = { id: uid(), name: f.name, text, pages: r.pages || 0, tables: r.tables || 0, nimg: 0, use: true };
       if (/\.pdf$/i.test(f.name) && text.replace(/\s/g, "").length < 30) { doc.error = "글자를 읽지 못했습니다 (스캔·이미지 PDF). ChatGPT/Claude 대화창에 이 PDF를 직접 첨부하세요."; doc.use = false; }
-      if (r.images && r.images.length) { doc.nimg = r.images.length; await addPhotos(r.images.map((b, k) => Object.assign(b, { name: `${f.name} 그림 ${k + 1}` })), false); }
+      if (r.images && r.images.length) doc.nimg = await addCands(r.images, f.name);
       P.docs.push(doc); toast(doc.error ? `${f.name}: 글자를 읽지 못했습니다` : `${f.name} 불러옴 (${fmtN(text.length)}자)`, 3000);
     } catch (err) { P.docs.push({ id: uid(), name: f.name, text: "", error: String(err.message || err), use: false }); toast(`${f.name}: ${err.message || err}`, 4000); }
   }
@@ -162,10 +218,6 @@ function addUrls(list) {
 $("#addUrl").onclick = () => { P.urls.push({ url: "", note: "", title: "" }); renderUrls(); save(); const l = $$("#urlList .u input"); l[l.length - 1].focus(); };
 $("#pasteUrl").onclick = async () => { try { const t = await navigator.clipboard.readText(); if (t) return addUrls([t]); } catch (e) { /* 권한 없음 */ } const l = $$("#urlList .u input"); const empty = l.find(x => !x.value) || l[l.length - 1]; empty.focus(); toast("주소칸을 길게 눌러 「붙여넣기」를 고르세요", 3000); };
 dropZone($("#urlList").closest(".card"), e => { const t = dropText(e); if (t) addUrls([t]); });
-$("#refCopy").onclick = async () => {
-  if (!P.urls.some(r => r.url)) return toast("먼저 참고 자료 주소를 넣으세요");
-  if (await copyText(Prompts.refs(P))) toast("자료 정리 프롬프트를 복사했습니다 — AI 대화창에 붙여넣으세요", 3000);
-};
 $("#refAns").oninput = e => { P.refAns = e.target.value; save(); };
 $("#refAdd").onclick = () => {
   const t = stripFences($("#refAns").value).trim(); if (!t) return toast("AI 답변을 먼저 붙여넣으세요");
@@ -176,12 +228,21 @@ $("#refAdd").onclick = () => {
 (() => { const q = new URLSearchParams(location.search); const t = [q.get("url"), q.get("text"), q.get("title")].filter(Boolean).join(" "); if (t) setTimeout(() => { if (/https?:\/\//.test(t)) addUrls([t]); else { P.ideas = (P.ideas + "\n\n" + t).trim(); loadInputs(); save(); } history.replaceState(null, "", location.pathname); }, 600); })();
 $$("[data-paste]").forEach(b => (b.onclick = () => pasteInto($("#" + b.dataset.paste))));
 $$("[data-open]").forEach(b => (b.onclick = () => openEngine(b.dataset.open)));
-$$("[data-copy]").forEach(b => (b.onclick = async () => { if (await copyText(Prompts.titles(P))) toast("제목 추천 프롬프트를 복사했습니다"); }));
+const relayPrompt = k => k === "title" ? Prompts.titles(P) : k === "refs" ? Prompts.refs(P) : Prompts.figs(P);
+const relayName = { title: "특허명 추천 프롬프트", refs: "자료 정리 프롬프트", figs: "도면 추천 프롬프트" };
+function relayReady(k) {
+  if (k === "refs" && !P.urls.some(r => r.url)) return toast("먼저 참고 자료 주소를 넣으세요"), false;
+  if (k !== "refs" && !P.ideas.trim() && !P.title.trim() && !P.docs.some(d => d.use !== false && d.text)) return toast("발명 아이디어나 문서를 먼저 넣으세요"), false;
+  return true;
+}
+$$("[data-copy]").forEach(b => (b.onclick = async () => { if (!relayReady(b.dataset.copy)) return; if (await copyText(relayPrompt(b.dataset.copy))) toast(relayName[b.dataset.copy] + "를 복사했습니다"); }));
+$$("[data-send]").forEach(b => (b.onclick = () => { const k = b.dataset.send; if (relayReady(k)) sendTo(b.dataset.eng, relayPrompt(k), relayName[k]); }));
+$("#titleFromIdeas").onclick = () => { if (!relayReady("title")) return; $("#titleRelay").open = true; sendTo(Acc.pref(), Prompts.titles(P), "특허명 추천 프롬프트"); setTimeout(() => $("#titleRelay").scrollIntoView({ behavior: "smooth", block: "start" }), 300); };
 $("#titleParse").onclick = () => {
   const r = parseAnswer([$("#titleAns").value]);
   const list = r.data && (r.data.titles || r.data);
   if (!Array.isArray(list) || !list.length) return toast(r.error || "제목 목록을 찾지 못했습니다", 3500);
-  $("#titleList").innerHTML = list.map((t, i) => `<button data-i="${i}"><b>${esc(t.title)}</b><small>${esc(t.title_en || "")}</small>${t.why ? `<small>${esc(t.why)}</small>` : ""}</button>`).join("");
+  $("#titleList").innerHTML = list.map((t, i) => `<button data-i="${i}"><b>${esc(t.title)}</b><small>${esc(t.title_en || "")}${t.type ? ` · ${esc(t.type)}` : ""}</small>${t.why ? `<small>${esc(t.why)}</small>` : ""}</button>`).join("");
   $$("#titleList button").forEach(b => (b.onclick = () => {
     const t = list[+b.dataset.i]; P.title = t.title; P.titleEn = t.title_en || ""; P.titleEnFor = P.title;
     $("#title").value = P.title; $("#titleEn").value = P.titleEn; $$("#titleList button").forEach(x => x.classList.toggle("on", x === b)); save(); toast("제목을 정했습니다");
@@ -199,12 +260,105 @@ async function addPhotos(files, notify = true) {
 }
 $("#photoFile").onchange = async e => { await addPhotos([...e.target.files]); e.target.value = ""; };
 dropZone($("#photos").closest(".card"), e => { const im = [...(e.dataTransfer.files || [])].filter(f => f.type.startsWith("image/")); if (im.length) addPhotos(im); else if (e.dataTransfer.files.length) importDocs(e.dataTransfer.files); });
+const KIND = { block: "구성 블록도", flow: "순서도", sketch: "외형·구조도", photo: "사진·그림" };
 function renderPhotos() {
   const n = +S().figures || 0;
-  $("#photos").innerHTML = P.photos.map((ph, i) => `<div class="photo"><span class="tag ${i < n ? "" : "off"}">${i < n ? "도 " + (i + 1) : "제외"}</span><button class="x" data-i="${i}">×</button><img src="${ph.sketch || ph.data}" alt=""><input data-i="${i}" value="${esc(ph.caption)}" placeholder="그림 설명"></div>`).join("");
-  $$("#photos .x").forEach(b => (b.onclick = () => { P.photos.splice(+b.dataset.i, 1); renderPhotos(); save(); }));
+  $("#photos").innerHTML = P.photos.map((ph, i) => `<div class="photo ${ph.placeholder ? "slot" : ""}"><span class="tag ${i < n ? "" : "off"}">${i < n ? "도 " + (i + 1) : "제외"}</span><button class="x" data-i="${i}">×</button>
+    ${ph.placeholder ? `<div class="slot-in">✎ AI가 그릴 도면<b>${esc(KIND[ph.kind] || "자동 선택")}</b></div>` : `<img src="${ph.sketch || ph.data}" alt="">`}
+    <div class="mv"><button data-mv="-1" data-i="${i}" title="앞으로">◀</button><button data-mv="1" data-i="${i}" title="뒤로">▶</button></div>
+    <input data-i="${i}" value="${esc(ph.caption)}" placeholder="${ph.placeholder ? "도면 내용 (예: 전체 구성)" : "그림 설명"}"></div>`).join("");
+  $$("#photos .x").forEach(b => (b.onclick = () => { P.photos.splice(+b.dataset.i, 1); renderPhotos(); renderCands(); save(); }));
   $$("#photos input").forEach(inp => (inp.oninput = () => { P.photos[+inp.dataset.i].caption = inp.value; save(); }));
+  $$("#photos [data-mv]").forEach(b => (b.onclick = () => { const i = +b.dataset.i, j = i + +b.dataset.mv; if (j < 0 || j >= P.photos.length) return; [P.photos[i], P.photos[j]] = [P.photos[j], P.photos[i]]; renderPhotos(); save(); }));
 }
+$("#addSlot").onclick = () => { P.photos.push({ id: uid(), placeholder: true, kind: "", caption: "" }); if (P.photos.length > (+S().figures || 0)) { S().figures = P.photos.length; $("#figures").value = S().figures; } renderPhotos(); save(); };
+
+// ---------------------------------------------------------------- 도면 후보 (문서 속 그림 · 링크 그림) + 자동 추천 점수
+async function judge(dataUrl) { // 흰 바탕·무채색 비율로 도식(선 그림)인지 사진인지 판단
+  const im = new Image(); im.src = dataUrl; await im.decode();
+  const c = document.createElement("canvas"); c.width = c.height = 48; const g = c.getContext("2d"); g.drawImage(im, 0, 0, 48, 48);
+  const d = g.getImageData(0, 0, 48, 48).data; let white = 0, sat = 0;
+  for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mn > 232) white++; sat += (mx - mn) / 255; }
+  const n = d.length / 4, gray = []; for (let i = 0; i < d.length; i += 4) gray.push((d[i] + d[i + 1] + d[i + 2]) / 3);
+  const hash = []; for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { let v = 0; for (let k = 0; k < 36; k++) v += gray[(y * 6 + (k / 6 | 0)) * 48 + x * 6 + k % 6]; hash.push(v / 36); }
+  const avg = hash.reduce((a, b) => a + b, 0) / 64;
+  return { w: im.naturalWidth, h: im.naturalHeight, white: white / n, sat: sat / n, hash: hash.map(v => (v > avg ? 1 : 0)).join("") };
+}
+function scoreCand(c) {
+  let sc = c.kind === "도식" ? 2 : 1;
+  if (/(도\s*\d|fig|그림\s*\d|구성|블록|순서|흐름|단면|사시|평면|정면|측면|분해|구조|회로|block|diagram|flow|view)/i.test(c.context || "")) sc += 1.5;
+  if (Math.min(c.w, c.h) >= 400) sc += 0.5;
+  if (c.w / c.h > 4 || c.h / c.w > 4 || Math.max(c.w, c.h) < 160) sc -= 2.5; // 띠 배너·아이콘·로고
+  return Math.round(sc * 10) / 10;
+}
+async function addCands(images, from) {
+  let n = 0;
+  for (const it of images) {
+    try {
+      const data = await resizeImage(it.blob, 1400), j = await judge(data);
+      const c = { id: uid(), data, from, context: it.context || "", w: j.w, h: j.h, kind: j.white > 0.45 && j.sat < 0.12 ? "도식" : "사진" };
+      c.score = scoreCand(c); if (c.score < 0) continue;
+      c.hash = j.hash; // 같은 그림(워드·PDF에 함께 든 그림 등)은 한 번만
+      const dup = P.cands.concat(P.photos).find(o => o.hash && [...o.hash].filter((b, k) => b !== c.hash[k]).length <= 4 && Math.abs(o.w / o.h - c.w / c.h) < 0.06);
+      if (dup) { if (!dup.context && c.context) dup.context = c.context; continue; }
+      P.cands.push(c); n++;
+    } catch (e) { /* 그림을 못 읽으면 건너뜀 */ }
+  }
+  renderCands(); return n;
+}
+const usedIds = () => new Set(P.photos.map(p => p.cand).filter(Boolean));
+function topCands() { const n = +S().figures || 0, used = usedIds(); return P.cands.filter(c => !used.has(c.id)).sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(n || 3, 4))).filter(c => c.score >= 2.5); }
+function renderCands() {
+  P.cands = P.cands || [];
+  $("#candBox").hidden = !P.cands.length;
+  if (!P.cands.length) return;
+  const used = usedIds(), top = new Set(topCands().map(c => c.id));
+  $("#candInfo").textContent = `${P.cands.length}개 · ★ 추천 ${top.size}개`;
+  $("#cands").innerHTML = P.cands.map((c, i) => `<div class="cand ${used.has(c.id) ? "used" : ""}">
+    ${top.has(c.id) ? `<span class="star">★ 추천</span>` : ""}<button class="x" data-rm="${i}">×</button>
+    <img src="${c.data}" alt=""><div class="ci"><b>C${i + 1} · ${esc(c.kind)}</b><small>${esc(c.from)}${c.context ? " · " + esc(c.context) : ""}</small></div>
+    <button class="btn ${used.has(c.id) ? "ghost" : ""} sm" data-use="${i}" ${used.has(c.id) ? "disabled" : ""}>${used.has(c.id) ? "✓ 도면에 넣음" : "도면에 넣기"}</button></div>`).join("");
+  $$("#cands [data-use]").forEach(b => (b.onclick = async () => { await useCand(P.cands[+b.dataset.use]); renderPhotos(); renderCands(); save(); toast("도면에 넣었습니다"); }));
+  $$("#cands [data-rm]").forEach(b => (b.onclick = () => { P.cands.splice(+b.dataset.rm, 1); renderCands(); save(); }));
+}
+async function candPhoto(c, caption) { return { id: uid(), cand: c.id, hash: c.hash, w: c.w, h: c.h, data: c.data, sketch: await Figs.photoSketch(c.data), caption: caption || candCaption(c) }; }
+function candCaption(c) { const t = (c.context || "").split(" / ")[0].replace(/[【】\[\]]/g, "").replace(/^\d+쪽\s*·\s*/, "").trim().slice(0, 40); return !t ? c.from : /^(도|그림|fig\.?|figure)\s*\d+$/i.test(t) ? `${c.from.replace(/\.[^.]+$/, "")} ${t}` : t; }
+async function useCand(c, at) {
+  const ph = await candPhoto(c);
+  const slot = P.photos.findIndex(p => p.placeholder && !p.caption); // 빈 AI 도면 칸이 있으면 그 자리에
+  if (at != null) P.photos.splice(at, 0, ph); else if (slot >= 0) P.photos[slot] = ph; else P.photos.push(ph);
+  if (P.photos.filter(p => !p.placeholder).length > (+S().figures || 0)) { S().figures = Math.min(20, P.photos.length); $("#figures").value = S().figures; }
+}
+$("#candTop").onclick = async () => { const t = topCands(); if (!t.length) return toast("추천할 후보가 없습니다 — 원하는 그림의 「도면에 넣기」를 누르세요"); for (const c of t) await useCand(c); renderPhotos(); renderCands(); save(); toast(`추천 후보 ${t.length}개를 도면에 넣었습니다`); };
+$("#candClear").onclick = () => { P.cands = []; renderCands(); save(); };
+
+// ---- AI 도면 구성 추천 적용
+$("#figAns").oninput = e => { P.figAns = e.target.value; save(); };
+$("#figApply").onclick = async () => {
+  const r = parseAnswer([$("#figAns").value]);
+  if (r.truncated) return toast("답변이 끊겼습니다 — AI에게 「이어서」를 요청해 나머지도 붙여넣으세요", 4000);
+  const d = r.data; if (!d || !Array.isArray(d.figures) || !d.figures.length) return toast(r.error || "도면 추천(JSON)을 찾지 못했습니다", 3500);
+  const figs = d.figures.slice().sort((a, b) => (+a.fig || 0) - (+b.fig || 0)).slice(0, 20), byKey = {};
+  P.photos.forEach((p, i) => (byKey["P" + (i + 1)] = p)); P.cands.forEach((c, i) => (byKey["C" + (i + 1)] = c));
+  const next = [], used = new Set(), lines = [];
+  for (const f of figs) {
+    const key = String(f.use || "").toUpperCase().trim(), src = byKey[key], title = String(f.title || "").trim().replace(/^도\s*\d+\s*[은는]\s*/, "").replace(/\.$/, "").replace(/이다$/, "").replace(/\s*(을|를)\s*나타낸\s*도면$/, "").trim();
+    if (src && !used.has(key)) { used.add(key); next.push(key[0] === "C" ? await candPhoto(src, title || undefined) : Object.assign(src, title && !src.caption ? { caption: title } : {})); lines.push(`도 ${next.length}: ${key} 사용 — ${f.reason || title}`); }
+    else { next.push({ id: uid(), placeholder: true, kind: ["block", "flow", "sketch"].includes(f.kind) ? f.kind : "", caption: title }); lines.push(`도 ${next.length}: 새로 그림 (${["block", "flow", "sketch"].includes(f.kind) ? KIND[f.kind] : "형태 자동"})${key && key !== "NEW" && !src ? ` — ${key} 를 찾지 못해 새로 그림` : ""} — ${f.reason || title}`); }
+  }
+  const rest = P.photos.filter((p, i) => !used.has("P" + (i + 1)) && !p.placeholder);
+  P.photos = next.concat(rest); S().figures = next.length; $("#figures").value = next.length;
+  const webs = Array.isArray(d.web_images) ? d.web_images.filter(w => /^https?:\/\//.test(w.image_url || w.page_url || "")) : [];
+  $("#figResult").innerHTML = `<div class="result ok">도면 ${next.length}개 구성을 적용했습니다.${rest.length ? ` (쓰지 않은 사진 ${rest.length}장은 뒤로 뺌)` : ""}</div><ul class="fig-why">${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`
+    + (webs.length ? `<h4>링크된 사이트에서 찾은 참고 그림</h4><div class="webimgs">${webs.map((w, i) => `<div class="webimg" data-w="${i}">${w.image_url ? `<img src="${esc(w.image_url)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<small>${esc(w.desc || "")}${w.for_fig ? ` (도 ${esc(w.for_fig)}용)` : ""}</small><div class="row sm">${w.image_url ? `<button class="btn sm" data-add="${i}">후보로 가져오기</button>` : ""}<a class="btn ghost sm" href="${esc(w.page_url || w.image_url)}" target="_blank" rel="noopener">페이지 열기</a></div></div>`).join("")}</div>` : "");
+  $$("#figResult [data-add]").forEach(b => (b.onclick = async () => {
+    const w = webs[+b.dataset.add];
+    try { const res = await fetch(w.image_url, { mode: "cors", referrerPolicy: "no-referrer" }); if (!res.ok) throw 0; const blob = await res.blob(); if (!blob.type.startsWith("image/")) throw 0;
+      const n = await addCands([{ blob, context: w.desc || "" }], new URL(w.page_url || w.image_url).hostname); toast(n ? "도면 후보에 추가했습니다" : "그림을 쓸 수 없습니다"); save();
+    } catch (e) { toast("이 사이트는 그림을 직접 가져오지 못하게 막아 두었습니다 — 「페이지 열기」에서 그림을 저장한 뒤 📷 사진 추가로 넣으세요", 6000); }
+  }));
+  log(`AI 도면 구성 추천 적용: ${next.length}개`); renderPhotos(); renderCands(); save(); toast("도면 구성 추천을 적용했습니다");
+};
 
 // ---------------------------------------------------------------- AI 작성 (복사·붙여넣기 중계)
 const engineList = () => S().order.split(",");
@@ -233,9 +387,9 @@ function renderStages() {
     const el = document.createElement("div"); el.className = `card stage ${bc}`;
     el.innerHTML = `<div class="head"><span class="n">${i + 1}</span><b>${E.name}</b><span>· ${st.role}</span><span class="badge ${bc}">${bl}</span></div>
       <div class="meta">${ready ? `프롬프트 ${stagePrompt(i).length.toLocaleString()}자 · 로그인한 ${E.name} 계정 사용` : "앞 단계가 끝나면 시작할 수 있습니다"}</div>
-      <div class="row"><button class="btn" data-a="copy" ${ready ? "" : "disabled"}>① 프롬프트 복사</button><button class="btn ghost" data-a="open" ${ready ? "" : "disabled"}>② ${E.name} 열기</button></div>
+      <div class="row"><button class="btn" data-a="send" ${ready ? "" : "disabled"}>① ${E.name}로 보내기</button><button class="btn ghost" data-a="copy" ${ready ? "" : "disabled"}>복사만</button><button class="btn ghost" data-a="open" ${ready ? "" : "disabled"}>${E.name} 창 열기</button></div>
       ${st.parts.length ? `<div class="meta">받은 답변 ${st.parts.length}조각 · ${st.parts.join("").length.toLocaleString()}자</div>` : ""}
-      <textarea rows="4" placeholder="③ ${E.name} 답변을 여기에 붙여넣기${st.parts.length ? " (이어 받은 나머지)" : ""}" ${ready ? "" : "disabled"}></textarea>
+      <textarea rows="4" placeholder="② ${E.name} 답변을 여기에 붙여넣기${st.parts.length ? " (이어 받은 나머지)" : ""}" ${ready ? "" : "disabled"}></textarea>
       <div class="row"><button class="btn ghost" data-a="paste" ${ready ? "" : "disabled"}>📋 붙여넣기</button><button class="btn" data-a="check" ${ready ? "" : "disabled"}>${st.parts.length ? "이어 붙이고 확인" : "답변 확인"}</button>
       ${i > 0 && st.status !== "done" ? `<button class="btn ghost" data-a="skip" ${ready ? "" : "disabled"}>건너뛰기</button>` : ""}</div>
       <div class="extra"></div>`;
@@ -245,6 +399,7 @@ function renderStages() {
     if (st.issues && st.issues.length) extra.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn ghost" data-a="fix">수정 요청 프롬프트 복사 (${st.issues.length})</button></div>`);
     el.onclick = async ev => {
       const a = ev.target.dataset && ev.target.dataset.a; if (!a) return;
+      if (a === "send") { const pr = stagePrompt(i); const r = await sendTo(st.engine, pr, "명세서 작성 프롬프트"); if (st.status === "wait") st.status = "run"; st.t0 = st.t0 || Date.now(); log(`${E.name}: 프롬프트 보냄 (${st.role}${r.pre ? ", 입력칸 자동 채움" : r.ok ? ", 복사됨 — 붙여넣기 필요" : ", 복사 실패"})`); renderStages(); save(); return; }
       if (a === "copy") { const ok = await copyText(stagePrompt(i)); if (st.status === "wait") st.status = "run"; st.t0 = st.t0 || Date.now(); log(`${E.name}: 프롬프트 복사${ok ? "" : " 실패 — 다시 눌러 주세요"} (${st.role})`); toast(ok ? `복사됨 → ${E.name}에 붙여넣어 보내세요` : "복사 실패: 다시 눌러 주세요"); renderStages(); }
       if (a === "open") { openEngine(st.engine); if (st.status === "wait") st.status = "run"; log(`${E.name} 열기`); save(); }
       if (a === "paste") pasteInto(ta);
@@ -299,7 +454,7 @@ function figures(d) {
   const n = d.drawings.length || 0, out = [];
   for (let f = 1; f <= n; f++) {
     const ph = P.photos[f - 1];
-    if (ph && f <= (+S().figures || 0)) out.push({ fig: f, img: ph.sketch || ph.data });
+    if (ph && !ph.placeholder && f <= (+S().figures || 0)) out.push({ fig: f, img: ph.sketch || ph.data });
     else { const sp = d.figure_specs.find(s => +s.fig === f); out.push({ fig: f, svg: Figs.fromSpec(sp, (d.drawings[f - 1] || {}).desc) }); }
   }
   return out;
@@ -401,7 +556,7 @@ $("#newBtn").onclick = async () => {
 // ---------------------------------------------------------------- 시작
 (async () => {
   try { const id = localStorage.getItem("lastProject"); const p = id && (await DB.get(id)); if (p) P = Object.assign(blank(), p, { settings: Object.assign(blank().settings, p.settings) }); } catch (e) { console.warn(e); }
-  loadInputs(); renderLog();
+  loadInputs(); renderLog(); renderAcc();
   if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("sw.js").then(() => ($("#swState").textContent = "✓ 오프라인 사용 준비됨 (앱 파일이 이 기기에 저장되었습니다)")).catch(e => ($("#swState").textContent = "오프라인 저장 실패: " + e.message));
   } else $("#swState").textContent = "보안 연결(https)이 아니어서 오프라인 설치가 제한됩니다. Tailscale 주소(https://…ts.net)로 여세요.";

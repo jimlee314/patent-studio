@@ -37,15 +37,28 @@ const DocRead = (() => {
     const paraText = p => [...p.getElementsByTagNameNS(W, "*")].map(n => n.localName === "t" ? n.textContent : n.localName === "tab" ? "\t" : (n.localName === "br" || n.localName === "cr") ? "\n" : "").join("");
     const out = []; let tables = 0;
     const body = doc.getElementsByTagNameNS(W, "body")[0];
+    const A = "http://schemas.openxmlformats.org/drawingml/2006/main", R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const paras = [], embeds = []; // 그림이 든 문단 위치 → 앞뒤 글을 그림 설명으로
     const walk = el => { for (const c of el.children) {
-      if (c.localName === "p") { const t = paraText(c).trim(); if (t) out.push(t); }
+      if (c.localName === "p") { const t = paraText(c).trim(); if (t) out.push(t);
+        for (const b of c.getElementsByTagNameNS(A, "blip")) { const id = b.getAttributeNS(R, "embed"); if (id) embeds.push({ id, at: paras.length }); }
+        paras.push(t); }
       else if (c.localName === "tbl") { tables++; out.push(`[표 ${tables}]`); for (const tr of c.getElementsByTagNameNS(W, "tr")) out.push("| " + [...tr.getElementsByTagNameNS(W, "tc")].map(tc => [...tc.getElementsByTagNameNS(W, "p")].map(paraText).join(" ").trim()).join(" | ") + " |"); }
       else if (c.localName === "sdt" || c.localName === "sdtContent") walk(c);
     } };
     if (body) walk(body);
-    const images = [];
-    for (const nm of z.names.filter(n => /^word\/media\/.+\.(png|jpe?g|gif|bmp)$/i.test(n)).slice(0, 12)) {
-      const data = await z.get(nm); if (data && data.length > 3000) images.push(new Blob([data], { type: /png$/i.test(nm) ? "image/png" : /gif$/i.test(nm) ? "image/gif" : "image/jpeg" }));
+    const rels = {}; const rx = await z.get("word/_rels/document.xml.rels");
+    if (rx) for (const m of td.decode(rx).matchAll(/<Relationship\b[^>]*>/g)) { const id = /Id="([^"]+)"/.exec(m[0]), tg = /Target="([^"]+)"/.exec(m[0]); if (id && tg) rels[id[1]] = "word/" + tg[1].replace(/^\/?word\//, "").replace(/^\.\//, ""); }
+    const CAP = /^(\[|【)?\s*(도|그림|사진|fig|figure)\s*\.?\s*\d/i;
+    const near = at => { // 그림 문단 자신의 글 → 바로 위/아래의 「도 N」「그림 N」 설명 → 없으면 앞뒤 문단
+      const own = paras[at] || "", cap = [at - 1, at + 1].map(k => paras[k] || "").find(t => CAP.test(t));
+      return [own, cap || [paras[at - 1], paras[at + 1]].filter(Boolean).join(" / ")].filter(Boolean).join(" / ").slice(0, 200); };
+    const images = [], seen = new Set();
+    const order = embeds.map(e => ({ nm: rels[e.id], context: near(e.at) })).filter(e => e.nm);
+    for (const nm of z.names.filter(n => /^word\/media\//.test(n))) if (!order.some(o => o.nm === nm)) order.push({ nm, context: "" });
+    for (const { nm, context } of order) {
+      if (seen.has(nm) || !/\.(png|jpe?g|gif|bmp)$/i.test(nm) || images.length >= 16) continue; seen.add(nm);
+      const data = await z.get(nm); if (data && data.length > 3000) images.push({ blob: new Blob([data], { type: /png$/i.test(nm) ? "image/png" : /gif$/i.test(nm) ? "image/gif" : "image/jpeg" }), context });
     }
     return { text: out.join("\n"), tables, images };
   }
@@ -174,7 +187,33 @@ const DocRead = (() => {
     const walkPages = (num, depth) => { if (depth > 30) return; const d = (objs[num] || {}).dict || ""; if (/\/Type\s*\/Page(?![s\w])/.test(d)) { order.push(num); return; } const k = val(d, "Kids"); if (k && k.arr) for (const r of k.arr.matchAll(/(\d+)\s+\d+\s+R/g)) walkPages(+r[1], depth + 1); };
     if (rootPages) walkPages(+rootPages[0], 0);
     const pageList = order.length === pages.length ? order : pages;
-    const texts = [];
+    const texts = [], images = [], imgSeen = new Set();
+    async function pdfImage(o, W, H) {
+      const f = (/\/Filter\s*(\[[^\]]*\]|\/\w+)/.exec(o.dict) || [, ""])[1];
+      if (/DCTDecode/.test(f) && !/Flate/.test(f)) return new Blob([o.raw], { type: "image/jpeg" });
+      if (!/FlateDecode/.test(f) || /DCT|JPX|JBIG2|CCITT/.test(f)) return null;
+      if (+(/\/BitsPerComponent\s+(\d+)/.exec(o.dict) || [, 8])[1] !== 8) return null;
+      let ncomp = 0; const cs = val(o.dict, "ColorSpace");
+      if (cs && cs.name) ncomp = { DeviceRGB: 3, DeviceGray: 1, CalRGB: 3, CalGray: 1 }[cs.name] || 0;
+      else if (cs && cs.arr && /ICCBased/.test(cs.arr)) { const r = /(\d+)\s+\d+\s+R/.exec(cs.arr); ncomp = +(/\/N\s+(\d)/.exec((objs[r && +r[1]] || {}).dict || "") || [, 0])[1]; }
+      else if (cs && cs.ref != null) { const d = (objs[cs.ref] || {}).dict || ""; if (/ICCBased/.test(d)) { const r = /ICCBased\s+(\d+)/.exec(d); ncomp = +(/\/N\s+(\d)/.exec((objs[r && +r[1]] || {}).dict || "") || [, 0])[1]; } }
+      if (ncomp !== 1 && ncomp !== 3) return null;
+      let px = await streamOf(o.dict, o.raw);
+      const pred = +(/\/Predictor\s+(\d+)/.exec(o.dict) || [, 1])[1], row = W * ncomp;
+      if (pred >= 10) { // PNG 예측 필터 되돌리기
+        const out = new Uint8Array(row * H); let prev = new Uint8Array(row);
+        for (let y = 0; y < H; y++) { const ft = px[y * (row + 1)], src = px.subarray(y * (row + 1) + 1, (y + 1) * (row + 1)), cur = out.subarray(y * row, (y + 1) * row);
+          for (let i = 0; i < row; i++) { const a = i >= ncomp ? cur[i - ncomp] : 0, b = prev[i], c = i >= ncomp ? prev[i - ncomp] : 0; let v = src[i] || 0;
+            if (ft === 1) v += a; else if (ft === 2) v += b; else if (ft === 3) v += (a + b) >> 1; else if (ft === 4) { const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+            cur[i] = v & 255; } prev = cur; }
+        px = out;
+      }
+      if (px.length < row * H) return null;
+      const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const g = cv.getContext("2d"), id = g.createImageData(W, H);
+      for (let i = 0, j = 0; i < W * H; i++, j += ncomp) { const k = i * 4; if (ncomp === 3) { id.data[k] = px[j]; id.data[k + 1] = px[j + 1]; id.data[k + 2] = px[j + 2]; } else id.data[k] = id.data[k + 1] = id.data[k + 2] = px[j]; id.data[k + 3] = 255; }
+      g.putImageData(id, 0, 0);
+      return await new Promise(r => cv.toBlob(r, "image/png"));
+    }
     for (const pg of pageList) {
       let d = objs[pg].dict, res = val(d, "Resources"), guard = 0;
       while (!res && guard++ < 20) { const par = val(d, "Parent"); if (!par) break; d = get(par); res = val(d, "Resources"); }
@@ -201,9 +240,19 @@ const DocRead = (() => {
       }
       nl();
       texts.push(lines.join("\n"));
+      // 쪽 안의 그림(이미지 XObject) 꺼내기
+      const xo = get(val(get(res), "XObject") || null);
+      for (const x of xo.matchAll(/\/([^\s\/<>\[\]()]+)\s+(\d+)\s+\d+\s+R/g)) {
+        const ref = +x[2], o = objs[ref]; if (!o || !o.raw || imgSeen.has(ref) || images.length >= 16 || !/\/Subtype\s*\/Image/.test(o.dict)) continue; imgSeen.add(ref);
+        const W = +(/\/Width\s+(\d+)/.exec(o.dict) || [])[1], H = +(/\/Height\s+(\d+)/.exec(o.dict) || [])[1];
+        if (!(W >= 120 && H >= 120)) continue;
+        const cap = lines.filter(l => /^(\[?\s*)?(도|그림|Fig|FIG|Figure)\s*\.?\s*\d/.test(l)).slice(0, 3).join(" / ");
+        const context = `${texts.length}쪽` + (cap ? ` · ${cap}` : lines[0] ? ` · ${lines.slice(0, 2).join(" ").slice(0, 120)}` : "");
+        try { const blob = await pdfImage(o, W, H); if (blob) images.push({ blob, context, page: texts.length }); } catch (e) { /* 지원하지 않는 그림 형식은 건너뜀 */ }
+      }
     }
     const text = texts.join("\n\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-    return { text, pages: pageList.length };
+    return { text, pages: pageList.length, images };
   }
 
   async function read(file) {

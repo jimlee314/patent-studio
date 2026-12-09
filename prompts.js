@@ -9,6 +9,14 @@ function ideasFull(p) {
   (p.docs || []).filter(d => d.use !== false && d.text).forEach(d => parts.push(`[첨부 문서: ${d.name}]\n${d.text}`));
   return parts.filter(Boolean).join("\n\n");
 }
+// 특허명·도면 추천용 요약: 메모 + 문서마다 앞부분을 고르게 (전체 길이 제한)
+function digest(p, budget = 5000) {
+  const memo = (p.ideas || "").trim(), docs = (p.docs || []).filter(d => d.use !== false && d.text);
+  const out = [memo.slice(0, docs.length ? Math.max(1500, budget / 2) : budget)];
+  const each = docs.length ? Math.floor((budget - out[0].length) / docs.length) : 0;
+  docs.forEach(d => out.push(`[문서: ${d.name}]\n${d.text.slice(0, Math.max(400, each))}${d.text.length > each ? " …" : ""}`));
+  return out.filter(Boolean).join("\n\n");
+}
 function urlBlock(p) {
   const list = (p.urls || []).filter(r => r.url);
   if (!list.length) return [];
@@ -31,9 +39,12 @@ function infoBlock(p) {
     s.priorArt ? "- 선행기술 조사: 웹 검색으로 국내 특허 2~3건, 해외 특허 2~3건, 비특허문헌 1~2건을 실제로 찾아 prior_art 와 배경기술에 반영한다."
                : "- 선행기술 조사: 하지 않음 (prior_art 는 빈 배열, 배경기술은 일반적 배경만)");
   const photos = (p.photos || []).slice(0, nfig);
-  photos.forEach((ph, i) => L.push(`- 도 ${i + 1}: 사용자가 준비한 사진·그림${ph.caption ? ` 「${ph.caption}」` : ""}을 흑백 도면으로 변환해 쓴다(figure_specs 불필요). 그 구성요소에 도면부호를 붙여 도면 설명과 본문에 반영한다.`));
+  const KN = { block: "구성 블록도(kind block)", flow: "순서도(kind flow)", sketch: "외형·구조 스케치(kind sketch)" };
+  photos.forEach((ph, i) => L.push(ph.placeholder
+    ? `- 도 ${i + 1}: figure_specs 로 직접 설계한다${ph.kind ? ` — 형태: ${KN[ph.kind]}` : ""}${ph.caption ? ` — 내용: ${ph.caption}` : ""}.`
+    : `- 도 ${i + 1}: 사용자가 준비한 사진·그림${ph.caption ? ` 「${ph.caption}」` : ""}을 흑백 도면으로 변환해 쓴다(figure_specs 불필요). 그 구성요소에 도면부호를 붙여 도면 설명과 본문에 반영한다.`));
   for (let f = photos.length + 1; f <= nfig; f++) L.push(`- 도 ${f}: figure_specs 로 직접 설계한다 (구성 블록도·순서도·외형/구조 스케치 중 발명을 가장 잘 보여 주는 것).`);
-  if ((p.photos || []).length > nfig) L.push(`- 준비한 사진 ${p.photos.length}장 중 앞의 ${nfig}장만 도면으로 쓴다. 더 많은 도면이 꼭 필요하다고 판단되면 figure_advice 에 적는다.`);
+  if ((p.photos || []).length > nfig) L.push(`- 준비한 사진·도면 칸 ${p.photos.length}개 중 앞의 ${nfig}장만 도면으로 쓴다. 더 많은 도면이 꼭 필요하다고 판단되면 figure_advice 에 적는다.`);
   return L.join("\n");
 }
 
@@ -54,15 +65,37 @@ const Prompts = {
       + (reason ? ` (변경 이유: ${reason})` : "");
   },
   titles(p) {
-    return `다음 발명 아이디어를 분석해 대한민국 특허 출원에 적합한 발명의 명칭 후보 3개를 지어 주세요.
-- 발명의 대상·핵심 구성·기능이 드러나는 간결한 명사구(장치/시스템/방법 관점을 섞어서)
+    return `다음 발명 아이디어와 첨부 자료, 참고 자료 주소를 분석해 대한민국 특허 출원에 적합한 발명의 명칭 후보 5개를 지어 주세요.
+- 참고 자료 주소가 있으면 열어 보고 발명의 핵심을 파악하는 데 참고 (확인하지 못한 내용은 지어내지 않음)
+- 발명의 대상·핵심 구성·기능(차별점)이 드러나는 간결한 명사구, 상표명·과장 표현 금지
+- 장치 / 시스템 / 방법 / 장치 및 방법 관점을 섞어서, 가장 권장하는 후보를 첫 번째로
 - 각 후보에 특허 영문 명칭 형식(Title Case)의 영어 번역을 붙임
 - 다른 설명 없이 아래 JSON 하나만 \`\`\`json 코드 블록에 출력
-{"titles": [{"title": "국문 명칭", "title_en": "English Title", "why": "한 줄 이유"}]}
+{"titles": [{"title": "국문 명칭", "title_en": "English Title", "type": "장치|시스템|방법|장치 및 방법", "why": "한 줄 이유"}]}
 
-[가칭 제목] ${p.title || ""}
-[발명 아이디어]
-${ideasFull(p).slice(0, 6000)}${urlBlock(p).join("\n")}`;
+[가칭 제목] ${p.title || "(없음)"}
+[발명 아이디어·첨부 자료]
+${digest(p, 5000)}${urlBlock(p).join("\n")}`;
+  },
+  figs(p) {
+    const n = +p.settings.figures || 0, rows = [];
+    (p.photos || []).forEach((ph, i) => rows.push(ph.placeholder ? `P${i + 1}: (빈 도면 칸${ph.caption ? ` — 「${ph.caption}」` : ""})` : `P${i + 1}: 사용자가 넣은 사진·그림 「${ph.caption || "설명 없음"}」`));
+    (p.cands || []).forEach((c, i) => rows.push(`C${i + 1}: 자료 속 그림 — 출처 ${c.from}, 종류 ${c.kind}, 크기 ${c.w}×${c.h}${c.context ? `, 주변 글: ${c.context}` : ""}`));
+    return `다음 발명의 특허 명세서에 넣을 도면 구성을 추천해 주세요.
+- 도면 수는 ${n || 3}개를 기본으로 하되, 발명을 충분히 보여 주기에 모자라거나 많으면 recommended_count 에 권장 수를 적고 figures 도 그 수로 구성
+- 도면마다 아래 [준비된 그림] 중 하나(P번호·C번호)를 쓸지, 프로그램이 그릴 새 도면(block 구성 블록도 / flow 순서도 / sketch 외형·구조도)으로 할지 고름. 같은 그림은 한 번만
+- 준비된 그림은 출처·종류(도식/사진)·주변 글로 판단하고, 발명과 관계없는 그림(로고, 표지, 인물, 광고)은 고르지 않음
+- 특허 도면 관례: 도 1 은 전체 구성(블록도 또는 사시도), 그다음 세부 구조·단면, 동작 순서도
+- 참고 자료 주소가 있으면 직접 열어 보고, 도면 참고용으로 좋은 그림(제품 사진, 구조도, 영상 장면 캡처)이 있으면 web_images 에 그 그림 파일의 직접 주소(https://…)와 페이지 주소, 설명을 적음. 실제로 확인하지 못한 주소는 절대 지어내지 않음
+- 다른 설명 없이 아래 JSON 하나만 \`\`\`json 코드 블록에 출력
+{"recommended_count": ${n || 3}, "figures": [{"fig": 1, "use": "C2 또는 P1 또는 new", "kind": "photo|block|flow|sketch", "title": "도 1은 ~을 나타낸 도면이다.", "reason": "한 줄 이유"}], "web_images": [{"image_url": "https://…", "page_url": "https://…", "desc": "그림 설명", "for_fig": 2}]}
+
+[발명의 명칭] ${p.title || "(미정)"}
+[발명 아이디어·첨부 자료 요약]
+${digest(p, 3500)}
+
+[준비된 그림]
+${rows.join("\n") || "(없음 — 모두 새로 그림)"}${urlBlock(p).join("\n")}`;
   },
   refs(p) {
     return `아래 참고 자료 주소를 웹 검색·브라우징으로 하나씩 직접 열어 보고, 특허 명세서 작성에 쓸 수 있도록 기술 내용을 정리해 주세요.
