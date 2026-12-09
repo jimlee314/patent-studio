@@ -180,3 +180,6 @@ body.auto .auto-note { color: #1b7a3d; }
 .auto-row .row.sm { align-items: center; margin-top: 4px; }
 .auto-row .en { min-width: 64px; }
 .auto-row .lg { font-size: 12.5px; color: #556; margin-right: auto; }
+
+/* 데스크톱 앱: 브라우저용 로그인 안내 숨김 */
+body.desk .webonly { display: none !important; }

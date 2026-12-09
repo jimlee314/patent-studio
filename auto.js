@@ -1,9 +1,17 @@
-// 자동 실행: 이 Mac 의 특허명세서 스튜디오(ego lite 로그인)로 ChatGPT·Claude 에 직접 보내고 답을 받아 적용합니다.
+// 자동 실행: ChatGPT·Claude 에 직접 보내고 답을 받아 적용합니다.
+//  - 데스크톱 앱(Windows·Mac): 앱에 내장된 엔진(window.studio)을 바로 씀
+//  - 웹 버전: 같은 PC 에서 켜 둔 데스크톱 앱(127.0.0.1:8765) 또는 Mac 연결 주소로 연결
 // 사용자는 창을 열거나 복사·붙여넣기 하지 않습니다. 진행 상황은 진행 창(단계·%)으로 보여 줍니다.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const DESKTOP = !!(window.studio && window.studio.desktop);
 const Auto = {
   ok: false, checking: null, logins: {},
+  async req(path, body) { // GET(body 없음) · POST 를 내장 엔진 또는 HTTP 로
+    if (DESKTOP) return window.studio.relay(path, body || {});
+    const r = body === undefined ? await fetch(Auto.base() + path, { cache: "no-store" }) : await fetch(Auto.base() + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return r.json();
+  },
   base() {
     const h = location.hostname;
     if (h === "127.0.0.1" || h === "localhost" || h.endsWith(".ts.net")) return location.origin; // Mac 이 직접 띄운 화면
@@ -12,23 +20,20 @@ const Auto = {
   async ping() {
     try {
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 3500);
-      const j = await (await fetch(Auto.base() + "/api/relay/ping", { cache: "no-store", signal: ctl.signal })).json(); clearTimeout(t);
+      const j = DESKTOP ? await window.studio.relay("/api/relay/ping") : await (await fetch(Auto.base() + "/api/relay/ping", { cache: "no-store", signal: ctl.signal })).json(); clearTimeout(t);
       Auto.ok = !!(j.ok && j.ego);
     } catch (e) { Auto.ok = false; }
     document.body.classList.toggle("auto", Auto.ok); renderAcc(); return Auto.ok;
   },
-  async post(path, body) {
-    const r = await fetch(Auto.base() + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
-  },
+  post(path, body) { return Auto.req(path, body || {}); },
   async ask(engine, prompt, { conv = "", onProg } = {}) {
     const j = await Auto.post("/api/relay/ask", { engine, prompt, conv });
     if (!j.ok) throw new Error(j.error || "요청 실패");
     for (let miss = 0; ;) {
       await sleep(2000);
-      if (Run.cancelled) throw new Error("취소했습니다");
-      let s; try { s = await (await fetch(Auto.base() + "/api/relay/job/" + j.job, { cache: "no-store" })).json(); miss = 0; }
-      catch (e) { if (++miss > 8) throw new Error("Mac 과의 연결이 끊겼습니다"); continue; }
+      if (Run.cancelled) { Auto.req("/api/relay/job/" + j.job + "/cancel", {}).catch(() => {}); throw new Error("취소했습니다"); }
+      let s; try { s = await Auto.req("/api/relay/job/" + j.job); miss = 0; }
+      catch (e) { if (++miss > 8) throw new Error("자동 실행 엔진과의 연결이 끊겼습니다"); continue; }
       if (onProg) onProg(s);
       if (s.state === "done") return { text: s.text, url: s.url || "" };
       if (s.state === "error") throw new Error(s.error || "AI 응답 실패");
@@ -107,10 +112,10 @@ const Run = { busy: false, cancelled: false };
 function hasInput() { return P.ideas.trim() || P.title.trim() || P.docs.some(d => d.use !== false && d.text); }
 async function needHelper() {
   await modal("자동 실행 엔진에 연결되지 않았습니다",
-    `<p>창을 열거나 복사·붙여넣기 없이 자동으로 작성하려면, <b>이 Mac 의 「특허명세서 스튜디오」</b>가 켜져 있어야 합니다. 그 앱이 ego lite 에 로그인된 ChatGPT·Claude 로 대신 보내고 답을 받아 옵니다.</p>
-     <ul class="hint"><li>Mac: 바탕화면의 「특허명세서 스튜디오 웹」 아이콘으로 열면 엔진이 함께 켜집니다. (또는 「특허명세서 스튜디오」 앱 실행)</li>
-     <li>브라우저가 「로컬 네트워크의 기기에 접근」 허용을 물으면 <b>허용</b>을 눌러 주세요.</li>
-     <li>휴대폰: Mac 에서 Tailscale 연결을 켠 뒤 ⚙ 설정의 「Mac 연결 주소」에 https://…ts.net 주소를 넣으세요.</li></ul>`, [["확인", true]]);
+    `<p>창을 열거나 복사·붙여넣기 없이 자동으로 작성하려면, 이 PC 에서 <b>「특허명세서 스튜디오」 데스크톱 앱</b>(Windows·Mac)이 켜져 있어야 합니다. 앱이 로그인해 둔 ChatGPT·Claude 로 대신 보내고 답을 받아 옵니다.</p>
+     <ul class="hint"><li>가장 쉬운 방법: 이 웹 화면 대신 <b>데스크톱 앱에서 바로</b> 작성하세요. 앱 안에 같은 화면이 들어 있습니다.</li>
+     <li>웹 화면에서 쓰려면 앱을 켠 채로 다시 누르세요. 브라우저가 「로컬 네트워크의 기기에 접근」 허용을 물으면 <b>허용</b>을 눌러 주세요.</li>
+     <li>휴대폰: 앱이 켜진 PC 에서 Tailscale 연결을 켠 뒤 ⚙ 설정의 「PC 연결 주소」에 https://…ts.net 주소를 넣으세요.</li></ul>`, [["확인", true]]);
 }
 async function runAll() {
   if (Run.busy) { $("#pg").hidden = false; $("#pgMini").hidden = true; return; }
@@ -241,18 +246,34 @@ async function autoRelay(k, engine) {
 // ---------------------------------------------------------------- 설정 창의 「자동 실행 엔진」 부분
 window.autoSettings = {
   html() {
-    return `<div class="acc-row auto-row"><b>자동 실행 엔진 (Mac)</b><span class="st" id="asState">${Auto.ok ? "✓ 연결됨 — 창·복사 없이 자동 작성" : "○ 연결 안 됨 — 복사·붙여넣기 방식"}</span>
-      <p class="hint">Mac 의 「특허명세서 스튜디오」가 ego lite 에 <b>한 번 로그인해 둔</b> ChatGPT·Claude 로 대신 보내고 답을 받아 옵니다. 로그인은 ego lite 가 계속 유지합니다.</p>
-      ${Object.keys(ENGINES).map(id => `<div class="row sm"><b class="en">${ENGINES[id].name}</b><span class="lg" id="lg_${id}">${Auto.logins[id] == null ? "" : Auto.logins[id] ? "✓ 로그인됨" : "✗ 로그인 필요"}</span><button class="btn ghost" data-chk="${id}" ${Auto.ok ? "" : "disabled"}>로그인 확인</button><button class="btn ghost" data-elogin="${id}" ${Auto.ok ? "" : "disabled"}>ego lite 에서 로그인</button></div>`).join("")}
-      <label class="opt">Mac 연결 주소 <small>(휴대폰은 Tailscale https://…ts.net 주소)</small><input id="helperUrl" value="${esc(Auto.base())}" inputmode="url"></label>
+    const st = Auto.ok ? "✓ 연결됨 — 창·복사 없이 자동 작성" : "○ 연결 안 됨 — 복사·붙여넣기 방식";
+    const rows = Object.keys(ENGINES).map(id => `<div class="row sm"><b class="en">${ENGINES[id].name}</b><span class="lg" id="lg_${id}">${Auto.logins[id] == null ? "" : Auto.logins[id] ? "✓ 로그인됨" : "✗ 로그인 필요"}</span><button class="btn ghost" data-chk="${id}" ${Auto.ok ? "" : "disabled"}>로그인 확인</button><button class="btn ghost" data-elogin="${id}" ${Auto.ok ? "" : "disabled"}>로그인 창 열기</button></div>`).join("");
+    if (DESKTOP) return `<div class="acc-row auto-row"><b>AI 계정 (이 앱에 저장)</b><span class="st" id="asState">${st}</span>
+      <p class="hint">「로그인 창 열기」에서 ChatGPT·Claude 에 <b>한 번만</b> 로그인하세요. 로그인은 이 앱 안에 유지되어, 이후에는 창·복사 없이 자동으로 작성합니다. 비밀번호는 각 사이트에 직접 입력하며 앱이 따로 저장하지 않습니다.</p>${rows}
+      <p class="hint">진행 모습을 보고 싶으면 메뉴 「AI 계정 → AI 작업 창 보이기」를 켜세요.</p></div>`;
+    return `<div class="acc-row auto-row"><b>자동 실행 엔진 (PC 앱)</b><span class="st" id="asState">${st}</span>
+      <p class="hint">이 PC(또는 연결한 PC)에서 켜 둔 「특허명세서 스튜디오」 데스크톱 앱이, 앱에 로그인해 둔 ChatGPT·Claude 로 대신 보내고 답을 받아 옵니다.</p>${rows}
+      <label class="opt">PC 연결 주소 <small>(휴대폰은 Tailscale https://…ts.net 주소)</small><input id="helperUrl" value="${esc(Auto.base())}" inputmode="url"></label>
       <div class="row sm"><button class="btn ghost" id="helperTest">연결 확인</button></div></div>`;
   },
   bind() {
-    $("#helperTest").onclick = async () => { localStorage.setItem("ps_helper", $("#helperUrl").value.trim()); $("#asState").textContent = "확인 중…"; const ok = await Auto.ping(); $("#asState").textContent = ok ? "✓ 연결됨 — 창·복사 없이 자동 작성" : "○ 연결 안 됨 — Mac 앱이 켜져 있는지, 주소가 맞는지 확인하세요"; $$("#mBody [data-chk],#mBody [data-elogin]").forEach(b => (b.disabled = !ok)); };
-    $$("#mBody [data-chk]").forEach(b => (b.onclick = async () => { const id = b.dataset.chk; $("#lg_" + id).textContent = "확인 중… (약 10초)"; try { const r = await Auto.post("/api/relay/check", { engine: id }); Auto.logins[id] = !!r.loggedIn; $("#lg_" + id).textContent = r.loggedIn ? "✓ 로그인됨" : "✗ 로그인 필요 — 「ego lite 에서 로그인」"; if (r.loggedIn) Acc.set(id, { at: Date.now() }); } catch (e) { $("#lg_" + id).textContent = "확인 실패"; } }));
-    $$("#mBody [data-elogin]").forEach(b => (b.onclick = async () => { const id = b.dataset.elogin; await Auto.post("/api/relay/login", { engine: id }); $("#lg_" + id).textContent = "Mac 의 ego lite 창에서 로그인한 뒤 「로그인 확인」을 누르세요"; }));
+    const chk = async id => { $("#lg_" + id).textContent = "확인 중… (약 10초)"; try { const r = await Auto.post("/api/relay/check", { engine: id }); Auto.logins[id] = !!r.loggedIn; if ($("#lg_" + id)) $("#lg_" + id).textContent = r.loggedIn ? "✓ 로그인됨" : "✗ 로그인 필요 — 「로그인 창 열기」"; if (r.loggedIn) Acc.set(id, { at: Date.now() }); } catch (e) { if ($("#lg_" + id)) $("#lg_" + id).textContent = "확인 실패"; } };
+    if ($("#helperTest")) $("#helperTest").onclick = async () => { localStorage.setItem("ps_helper", $("#helperUrl").value.trim()); $("#asState").textContent = "확인 중…"; const ok = await Auto.ping(); $("#asState").textContent = ok ? "✓ 연결됨 — 창·복사 없이 자동 작성" : "○ 연결 안 됨 — PC 앱이 켜져 있는지, 주소가 맞는지 확인하세요"; $$("#mBody [data-chk],#mBody [data-elogin]").forEach(b => (b.disabled = !ok)); };
+    $$("#mBody [data-chk]").forEach(b => (b.onclick = () => chk(b.dataset.chk)));
+    $$("#mBody [data-elogin]").forEach(b => (b.onclick = async () => { const id = b.dataset.elogin; await Auto.post("/api/relay/login", { engine: id }); $("#lg_" + id).textContent = DESKTOP ? "열린 창에서 로그인한 뒤 그 창을 닫으세요 — 자동으로 확인합니다" : "PC 앱에 열린 창에서 로그인한 뒤 「로그인 확인」을 누르세요"; }));
+    window.__chkLogin = chk;
   },
 };
+// 데스크톱 앱: 로그인 창을 닫으면 자동으로 로그인 상태를 확인 · 처음 실행이면 로그인 안내
+if (DESKTOP) {
+  window.studio.onLoginClosed(id => { if (window.__chkLogin && $("#lg_" + id)) window.__chkLogin(id); else Auto.post("/api/relay/check", { engine: id }).then(r => { Auto.logins[id] = !!r.loggedIn; if (r.loggedIn) { Acc.set(id, { at: Date.now() }); toast(`✓ ${ENGINES[id].name} 로그인 완료`); } }); });
+  if (!localStorage.getItem("ps_desktop_welcome")) setTimeout(async () => {
+    localStorage.setItem("ps_desktop_welcome", "1");
+    const go = await modal("특허명세서 스튜디오에 오신 것을 환영합니다", `<p>이 앱은 <b>ChatGPT·Claude 계정</b>으로 특허명세서를 자동으로 작성합니다. API 키는 필요 없습니다.</p>
+      <ol class="hint"><li>먼저 ⚙ 설정에서 ChatGPT·Claude 에 <b>한 번씩 로그인</b>하세요. (하나만 있어도 됩니다)</li><li>입력 탭에 발명 아이디어·문서·참고 주소·사진을 넣습니다.</li><li>「✦ 명세서 생성」을 누르면 처음부터 끝까지 자동으로 진행되고, 진행률(%)이 표시됩니다.</li></ol>`, [["나중에", "later", "ghost"], ["로그인하러 가기", "login"]]);
+    if (go === "login") openSettings();
+  }, 900);
+}
 
 // 시작할 때와 앱으로 돌아올 때마다 엔진 연결 확인
 Auto.ping();

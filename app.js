@@ -73,18 +73,18 @@ async function sendTo(id, prompt, what = "프롬프트") {
 }
 function renderAcc() {
   const a = Acc.get(), el = $("#accLine"); if (!el) return;
-  const an = $("#autoNote"); if (an) an.innerHTML = typeof Auto !== "undefined" && Auto.ok ? "✓ 자동 실행 엔진 연결됨 — 누르면 창·복사 없이 처음부터 끝까지 자동으로 작성하고 진행률(%)을 보여 줍니다." : "○ 자동 실행 엔진 미연결 — Mac 의 「특허명세서 스튜디오」를 켜면 자동 작성됩니다. (지금은 복사·붙여넣기 방식)";
-  el.innerHTML = (typeof Auto !== "undefined" && Auto.ok ? `<span class="chip on">⚡ 자동 실행 (Mac)</span>` : `<span class="chip">수동 (복사·붙여넣기)</span>`) + Object.keys(ENGINES).map(id => `<span class="chip ${a[id] ? "on" : ""}">${a[id] ? "✓" : "○"} ${ENGINES[id].name}</span>`).join("") + `<button class="btn ghost sm" id="accSet">⚙ AI 계정 설정</button>`;
+  const an = $("#autoNote"); if (an) an.innerHTML = typeof Auto !== "undefined" && Auto.ok ? "✓ 자동 실행 준비됨 — 누르면 창·복사 없이 처음부터 끝까지 자동으로 작성하고 진행률(%)을 보여 줍니다." : "○ 자동 실행 엔진 미연결 — PC 에서 「특허명세서 스튜디오」 앱을 켜면 자동 작성됩니다. (지금은 복사·붙여넣기 방식)";
+  el.innerHTML = (typeof Auto !== "undefined" && Auto.ok ? `<span class="chip on">⚡ 자동 실행${window.studio ? "" : " (PC 앱)"}</span>` : `<span class="chip">수동 (복사·붙여넣기)</span>`) + Object.keys(ENGINES).map(id => `<span class="chip ${a[id] ? "on" : ""}">${a[id] ? "✓" : "○"} ${ENGINES[id].name}</span>`).join("") + `<button class="btn ghost sm" id="accSet">⚙ AI 계정 설정</button>`;
   $("#accSet").onclick = openSettings;
 }
 async function openSettings() {
   const a = Acc.get(), d = t => new Date(t).toLocaleDateString("ko-KR");
-  const body = (window.autoSettings ? autoSettings.html() : "") + `<p class="hint">ChatGPT·Claude는 <b>이 브라우저에서 한 번만 로그인</b>하면 로그인이 유지됩니다(보통 수 주~수개월). 이 앱은 비밀번호를 받거나 저장하지 않고, 보낼 때마다 같은 브라우저의 로그인 상태 그대로 새 탭을 엽니다(다 쓴 탭은 닫아도 됩니다).</p>
+  const body = (window.autoSettings ? autoSettings.html() : "") + `<div class="webonly"><p class="hint">ChatGPT·Claude는 <b>이 브라우저에서 한 번만 로그인</b>하면 로그인이 유지됩니다(보통 수 주~수개월). 이 앱은 비밀번호를 받거나 저장하지 않고, 보낼 때마다 같은 브라우저의 로그인 상태 그대로 새 탭을 엽니다(다 쓴 탭은 닫아도 됩니다).</p>
     ${Object.keys(ENGINES).map(id => `<div class="acc-row"><b>${ENGINES[id].name}</b><span class="st">${a[id] ? `✓ 연결됨 (${d(a[id].at)})` : "○ 아직 연결 안 됨"}</span>
       <div class="row sm"><button class="btn ghost" data-login="${id}">① 로그인 창 열기</button><button class="btn" data-done="${id}">② 로그인 완료</button>${a[id] ? `<button class="btn ghost" data-off="${id}">연결 해제</button>` : ""}</div></div>`).join("")}
-    <label class="opt">주로 쓸 AI (특허명·도면 추천)<select id="prefSel"><option value="openai">ChatGPT</option><option value="claude">Claude</option></select></label>
-    <label class="chk"><input type="checkbox" id="prefillChk" ${Acc.prefill() ? "checked" : ""}> 보낼 때 AI 입력칸에 프롬프트를 자동으로 채우기 (약 4천 자 이하)</label>
-    <p class="hint">로그인을 다시 묻는다면 그 창에서 한 번 로그인하면 이후 유지됩니다. 비공개(시크릿) 창이나 방문 기록·쿠키 삭제 후에는 다시 로그인해야 합니다. 휴대폰에 ChatGPT·Claude 앱이 있으면 그 앱으로 열릴 수 있습니다.</p>`;
+    </div><label class="opt">주로 쓸 AI (특허명·도면 추천)<select id="prefSel"><option value="openai">ChatGPT</option><option value="claude">Claude</option></select></label>
+    <div class="webonly"><label class="chk"><input type="checkbox" id="prefillChk" ${Acc.prefill() ? "checked" : ""}> 보낼 때 AI 입력칸에 프롬프트를 자동으로 채우기 (약 4천 자 이하)</label>
+    <p class="hint">로그인을 다시 묻는다면 그 창에서 한 번 로그인하면 이후 유지됩니다. 비공개(시크릿) 창이나 방문 기록·쿠키 삭제 후에는 다시 로그인해야 합니다. 휴대폰에 ChatGPT·Claude 앱이 있으면 그 앱으로 열릴 수 있습니다.</p></div>`;
   const pr = modal("⚙ AI 계정 설정", body, [["닫기", true]]);
   if (window.autoSettings) autoSettings.bind();
   $("#prefSel").value = Acc.pref();
@@ -96,6 +96,7 @@ async function openSettings() {
   await pr;
 }
 $("#setBtn").onclick = openSettings;
+if (window.studio) document.body.classList.add("desk");
 function log(msg) { P.log.push({ t: now(), msg }); renderLog(); save(); }
 function renderLog() { $("#log").innerHTML = P.log.slice().reverse().map(l => `<li><time>${l.t}</time>${esc(l.msg)}</li>`).join("") || "<li>아직 기록이 없습니다.</li>"; }
 
@@ -379,7 +380,7 @@ function stagePrompt(i) {
 $("#goAI").onclick = async () => {
   if (!P.ideas.trim() && !P.title.trim() && !P.docs.some(d => d.use !== false && d.text)) return toast("제목이나 아이디어를 먼저 입력하세요");
   if (typeof Auto !== "undefined" && (Auto.ok || (await Auto.ping()))) return runAll();
-  const go = await modal("자동 실행 엔진 없음", `<p>지금은 Mac 의 자동 실행 엔진에 연결되어 있지 않아 <b>복사·붙여넣기 방식</b>으로만 작성할 수 있습니다.</p><p class="hint">창·복사 없이 자동으로 만들려면 이 Mac 에서 「특허명세서 스튜디오 웹」 아이콘(또는 「특허명세서 스튜디오」 앱)을 켠 뒤 다시 누르세요. 휴대폰은 ⚙ 설정에서 Mac 연결 주소(Tailscale)를 넣으면 됩니다.</p>`, [["다시 연결 확인", "retry", "ghost"], ["복사·붙여넣기로 진행", "manual"]]);
+  const go = await modal("자동 실행 엔진 없음", `<p>지금은 자동 실행 엔진에 연결되어 있지 않아 <b>복사·붙여넣기 방식</b>으로만 작성할 수 있습니다.</p><p class="hint">창·복사 없이 자동으로 만들려면 이 PC 에서 「특허명세서 스튜디오」 데스크톱 앱(Windows·Mac)을 켠 뒤 다시 누르세요. 휴대폰은 ⚙ 설정에서 PC 연결 주소(Tailscale)를 넣으면 됩니다.</p>`, [["다시 연결 확인", "retry", "ghost"], ["복사·붙여넣기로 진행", "manual"]]);
   if (go === "retry") return $("#goAI").onclick();
   showTab("ai");
 };
@@ -563,7 +564,8 @@ $("#newBtn").onclick = async () => {
 (async () => {
   try { const id = localStorage.getItem("lastProject"); const p = id && (await DB.get(id)); if (p) P = Object.assign(blank(), p, { settings: Object.assign(blank().settings, p.settings) }); } catch (e) { console.warn(e); }
   loadInputs(); renderLog(); renderAcc();
-  if ("serviceWorker" in navigator && window.isSecureContext) {
+  if (window.studio) { const el = $("#swState"); if (el) el.textContent = "✓ 데스크톱 앱 — 화면과 자료가 이 PC 에 저장되어 인터넷 없이도 열립니다 (AI 작성에만 인터넷 필요)"; }
+  else if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("sw.js").then(() => ($("#swState").textContent = "✓ 오프라인 사용 준비됨 (앱 파일이 이 기기에 저장되었습니다)")).catch(e => ($("#swState").textContent = "오프라인 저장 실패: " + e.message));
   } else $("#swState").textContent = "보안 연결(https)이 아니어서 오프라인 설치가 제한됩니다. Tailscale 주소(https://…ts.net)로 여세요.";
 })();
